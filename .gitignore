@@ -1,0 +1,11 @@
+.venv/
+.venv-*/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+dist/
+*.egg-info/
+.coverage
+htmlcov/
+# Keep index-specific library development resolutions local.
+uv.lock

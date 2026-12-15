@@ -1,0 +1,290 @@
+{
+  "schema_version": 1,
+  "kind": "project-native-proof",
+  "native_kb_receipt": false,
+  "objective": "inline-decision-library",
+  "session_id": "e540535a-d079-47b1-9796-1132c5ce1e9f",
+  "branch": "brandonh-msft-inline-decision-library",
+  "base_commit": "96a40558972fffc7ab0f2e4c0948bd56320fb53e",
+  "implementation_commit": null,
+  "execution_tree_sha256": "86e1599b1abdbce9023453ed658806649177677db6787808f4387430dd3213a3",
+  "fingerprint_algorithm": "SHA256 of ordinal-sorted Windows relative path, tab, file SHA256, newline; UTF-8",
+  "requirements_sha256": "1efb88305f8914c3ff7778e072789e053a3c31dc828b955df61b30a144d9fd0b",
+  "checked_at": "2026-12-09T20:29:36.857767+00:00",
+  "inputs": [
+    {
+      "path": ".devcontainer\\.dockerignore",
+      "sha256": "f55832a9123c0e1ccf92c640ce2fc2b6bc24ada1122e270dba4615df35b4efc5"
+    },
+    {
+      "path": ".devcontainer\\Dockerfile",
+      "sha256": "3e34b2de9d8121a04553dcd40d51a5344de94779cfebc638f16f480a49939658"
+    },
+    {
+      "path": ".devcontainer\\README.md",
+      "sha256": "acc796e9279e8cd89da9b3c565c29539ec37619410792346813f30660eb4b71f"
+    },
+    {
+      "path": ".devcontainer\\devcontainer.json",
+      "sha256": "401db99e44669450c6b8f27a993463e4ec13ba53e7d518a8389ea5575cd8dab5"
+    },
+    {
+      "path": ".devcontainer\\scripts\\apply-global-git-config.sh",
+      "sha256": "7828080d3296773c67820e254cbbe8266adec8918084c2787fa67aec6fc8b68f"
+    },
+    {
+      "path": ".devcontainer\\scripts\\bootstrap-ghcp-digital-twin.sh",
+      "sha256": "4be073d755547737917eb5677727d2798cac787e054bc319d0e9283f42ad651e"
+    },
+    {
+      "path": ".devcontainer\\scripts\\configure-additional-global-git.sh",
+      "sha256": "c54456dda92660b985b8939797eaa4cffe7afab171a4d60bda380c7670cc8040"
+    },
+    {
+      "path": ".devcontainer\\scripts\\ensure-copilot-cli.sh",
+      "sha256": "816bd210f8c56047780dc648f2c3eb7a07ba0a0e5acc477699afeda082cf7034"
+    },
+    {
+      "path": ".devcontainer\\scripts\\ensure-digital-twin-plugin.sh",
+      "sha256": "68462132f63cf45acd3313c676bc33df5270d57b7607203590065f776c4d2822"
+    },
+    {
+      "path": ".devcontainer\\scripts\\ensure-shell-aliases.sh",
+      "sha256": "ef0296f209783cfe0e14d3e4a79e791539c4b5dbe57a9578c04ec360fa5fb5dd"
+    },
+    {
+      "path": ".devcontainer\\scripts\\export-global-git-config.ps1",
+      "sha256": "0ff1fc1e70f85be0ec973bd20c317aba9f4503a4bf89c01d260c59dc266784ea"
+    },
+    {
+      "path": ".devcontainer\\scripts\\generate-cache-mount-config.sh",
+      "sha256": "3c5d033d95556fb319c1184f3c7fcd1fd4bce032f477690d1048c9af31f02cb8"
+    },
+    {
+      "path": ".devcontainer\\scripts\\merge-devcontainer-config.sh",
+      "sha256": "cbb9cfaae5a69862113ae931e8f4b884de7419efb6ac726b3139bb92b9b96709"
+    },
+    {
+      "path": ".devcontainer\\scripts\\validate-devcontainer-config.sh",
+      "sha256": "6fc781cdd8456c42bdae24104fa831e8c10657af5eb1863c5d5c41bbb8620d8e"
+    },
+    {
+      "path": ".devcontainer\\tests\\plugin-bootstrap.sh",
+      "sha256": "12a71e9a9bdea00674cb5ee6875423f6e8bd8ac12190c7049b5f07cf8643b6e0"
+    },
+    {
+      "path": ".editorconfig",
+      "sha256": "a4616542e5ce909e4fa039277c734ded1c3e27fa5c3dea8e3d2d3923bc2e07f5"
+    },
+    {
+      "path": ".gitattributes",
+      "sha256": "1df84947e0d933c53fe759123bcf4074fcb674edacd7d3d6de0958311c1e7d4b"
+    },
+    {
+      "path": ".gitignore",
+      "sha256": "e686d3a799f35c5cb1eff24835744f4a83bb4a103f0eef38b403f6ac143c3d30"
+    },
+    {
+      "path": ".vscode\\extensions.json",
+      "sha256": "438714c190a6ed94b413129834ff2472872abc48048b5297dbb83d3d4b0747cb"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "8036c05e84f437ab9a9df8b377ada06c7b71234b10e61d90ad2bfc90ff5560f4"
+    },
+    {
+      "path": "README.md",
+      "sha256": "ae3096e36320cdcccc64461f4b024c8c7a8a977e78e269dee6a3fcb0f16da95f"
+    },
+    {
+      "path": "config\\architecture-components.json",
+      "sha256": "391b693d55a2965e3948dfc6c2ede48c6dccb8f08f0313d0585a30ed2af7a7e7"
+    },
+    {
+      "path": "python\\.python-version",
+      "sha256": "a7b9da5e355ce2ea4508cc53756849f44c960d87a38e5a76d0c734d7512c5371"
+    },
+    {
+      "path": "python\\README.md",
+      "sha256": "d21e2c6c2e30a4a44a70cb159faa575e78a69e84d3c990ad2520e8018ba8905a"
+    },
+    {
+      "path": "python\\pyproject.toml",
+      "sha256": "07ba2e47fb7af313751b8d327df0484de03eb348db1d33e687e44380b01a7483"
+    },
+    {
+      "path": "python\\src\\native_dlm\\__init__.py",
+      "sha256": "4f0ce2b3bc57a4001244ad8bfdc7aa55e5ed0ca5df8c1cf21fbd2271654815d2"
+    },
+    {
+      "path": "python\\src\\native_dlm\\client.py",
+      "sha256": "8e77797ae0c72276f26b68bb1c31cb1df576fc288aea4cece3ce175df0255c1f"
+    },
+    {
+      "path": "python\\src\\native_dlm\\errors.py",
+      "sha256": "a85c599172e2bd64a80809e9f9ef1e87a75d86a59a74647288264f75864880fc"
+    },
+    {
+      "path": "python\\src\\native_dlm\\models.py",
+      "sha256": "eef0afd625fe3c39fd129c9a7db21a2173625cb043244113927dc0141a6c17fd"
+    },
+    {
+      "path": "python\\src\\native_dlm\\py.typed",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "python\\tests\\test_azure.py",
+      "sha256": "db6aaa92b7c9610db887c2d4b32119d66a0745fe072a4752d41fd3619d4299d9"
+    },
+    {
+      "path": "python\\tests\\test_client.py",
+      "sha256": "e1f3610c4de89bd00faafb79a4d6f251909790e9d7c3d325ca15547867bf6d5d"
+    },
+    {
+      "path": "python\\tests\\test_http.py",
+      "sha256": "7c6e905d9b20486696b2e0d6de86d156b44d3137e3e66b65034534bf045e923a"
+    }
+  ],
+  "checks": [
+    {
+      "command": "uv run --directory python --extra azure pytest -q",
+      "exit_code": 0,
+      "result": "99 passed"
+    },
+    {
+      "command": "uv run --directory python --extra azure ruff check .",
+      "exit_code": 0,
+      "result": "All checks passed"
+    },
+    {
+      "command": "uv run --directory python --extra azure ruff format --check .",
+      "exit_code": 0,
+      "result": "8 files already formatted"
+    },
+    {
+      "command": "uv run --directory python --extra azure pyright",
+      "exit_code": 0,
+      "result": "0 errors, 0 warnings, 0 informations"
+    },
+    {
+      "command": "uv build --directory python",
+      "exit_code": 0,
+      "result": "Source distribution and wheel built in python/dist"
+    },
+    {
+      "command": "uv pip check --python python\\.venv-azure\\Scripts\\python.exe",
+      "exit_code": 0,
+      "result": "32 compatible installed packages"
+    },
+    {
+      "command": "uv run --isolated --no-project --python cpython-3.13.18-windows-x86_64-none --with <built-wheel> python -c <base-wheel assertions>",
+      "exit_code": 0,
+      "result": "Site-packages import, py.typed, Choice equality, optional-extra metadata, API-key request without Azure, missing-extra guidance passed"
+    },
+    {
+      "command": "uv run --isolated --no-project --python cpython-3.13.18-windows-x86_64-none --with <built-wheel>[azure] python -c <Azure-wheel assertions>",
+      "exit_code": 0,
+      "result": "Native endpoint, scope, deployment, bearer header and caller-owned credential passed with fake credential"
+    },
+    {
+      "command": "uv run --isolated --no-project --python cpython-3.13.18-windows-x86_64-none --with .\\python\\dist\\native_dlm_python-0.1.0-py3-none-any.whl[azure] --with pytest pytest -c python\\pyproject.toml python\\tests -q",
+      "exit_code": 0,
+      "result": "99 passed against installed Azure wheel"
+    },
+    {
+      "command": "bash .devcontainer\\scripts\\validate-devcontainer-config.sh",
+      "exit_code": 1,
+      "result": "All structure/script/feature checks pass; sole failure remains unavailable Podman connection during image inspection"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0,
+      "result": "No tracked-diff whitespace errors"
+    },
+    {
+      "command": "Invoke-ScriptAnalyzer -Path .devcontainer\\scripts\\export-global-git-config.ps1 -Severity Error,Warning",
+      "exit_code": 0,
+      "result": "No errors or warnings",
+      "carried_forward_from": "2026-12-09T19:52:25.834113+00:00"
+    },
+    {
+      "command": "bash -n on every .devcontainer/scripts/*.sh and .devcontainer/tests/*.sh",
+      "exit_code": 0,
+      "result": "Shell syntax passed",
+      "carried_forward_from": "2026-12-09T19:52:25.834113+00:00"
+    },
+    {
+      "command": "bash .devcontainer/tests/plugin-bootstrap.sh",
+      "exit_code": 0,
+      "result": "Existing plugin passes; absent plugin after nominal installation fails; mocked tools, no network/profile changes",
+      "carried_forward_from": "2026-12-09T19:52:25.834113+00:00"
+    },
+    {
+      "command": "MCR registry API HEAD for mcr.microsoft.com/devcontainers/python:3.13-bookworm",
+      "exit_code": 0,
+      "result": "HTTP 200; digest sha256:b4fbd7b45558b3b62ef2d19dd218261a14a11b4d1c5c2cd67236ecf3c8b3556d",
+      "carried_forward_from": "2026-12-09T19:52:25.834113+00:00"
+    },
+    {
+      "command": "devcontainer-host-git-config verify.ps1 -RepoPath <this worktree> -EditorCommand <approved local Insiders CLI>",
+      "exit_code": 2,
+      "result": "Repository integration, container GPG configuration and host Default-profile installation pass; workspace enablement blocked for manual UI confirmation",
+      "carried_forward_from": "2026-12-09T19:52:25.834113+00:00"
+    },
+    {
+      "command": "export-global-git-config.ps1 plus filtered-category and git check-ignore checks",
+      "exit_code": 0,
+      "result": "22 exported, 16 skipped; credential/GPG/include/extraheader categories absent; effective export/generated cache ignored",
+      "carried_forward_from": "2026-12-09T19:52:25.834113+00:00"
+    }
+  ],
+  "functional_test_level": "functional-api",
+  "functional_risk": "narrow",
+  "functional_proof": "python/tests/test_http.py::test_real_http_inline_decision exercises the public API over real localhost HTTP",
+  "negative_oracle": {
+    "command": "uv run pytest tests\\test_http.py::test_real_http_inline_decision -q",
+    "mutation": "Expected request path changed to /intentionally-wrong-endpoint",
+    "exit_code": 1,
+    "result": "failed-as-expected",
+    "reverted": true,
+    "historical_before_relocation": true
+  },
+  "qa_browser": "skipped: no UI-reachable behavior",
+  "limits": [
+    "No successful container build/run; required validator fails solely on unavailable Podman connection",
+    "Host COPILOT_HOME is unset; cache mount prerequisites and manual GPG workspace-enable check are documented",
+    "No credentials or paid inference calls; live decision quality and provider behavior are unverified",
+    "Minimum-version matrix remains unverified: prior historical-wheel mirror 404 and public-index TLS failure",
+    "Persisted uncommitted in app worktree; no publishing, push, PR, merge, or VM provisioning performed",
+    "Azure authentication/refresh proof is offline with injected fake credentials; no live identity endpoint, RBAC or inference was exercised",
+    "Native Windows ARM64 Azure dependency installation not verified; x64 validation passes without dependency overrides"
+  ],
+  "status": "blocked",
+  "sdk_status": "passed",
+  "container_status": "blocked",
+  "choice_revision_negative": {
+    "historical_before_fix": true,
+    "result": "Dictionary-choice regression failed against old implementation with TypeError: unhashable type: dict; now passes"
+  },
+  "review_status": "blocked: no current integrated review until deterministic container proof passes; prior review is historical",
+  "environment": {
+    "python": "3.13.18",
+    "platform": "win-amd64",
+    "UV_PROJECT_ENVIRONMENT": "python\\.venv-azure",
+    "UV_LINK_MODE": "copy",
+    "versions": {
+      "httpx": "0.29.0",
+      "pydantic": "2.14.4",
+      "azure-identity": "1.27.1",
+      "azure-core": "1.41.0",
+      "cryptography": "50.0.2",
+      "pytest": "9.2.0",
+      "ruff": "0.17.6",
+      "pyright": "1.1.414"
+    },
+    "local_resolution_sha256": "de4525a92d15e1e00f8ea753202079631e3a16317d35fc6a9803b32b8ee2a2f6",
+    "note": "Existing x64 interpreter avoids unavailable Windows ARM64 cryptography/OpenSSL build; original environment preserved. Older unchanged-input checks retain their original timestamp. Inline wheel assertion commands are summarized; full tool execution remains in session history."
+  },
+  "foundry_status": "offline-passed",
+  "azure_live_validation": "not-run"
+}

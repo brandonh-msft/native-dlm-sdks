@@ -1,0 +1,46 @@
+# Architecture
+
+The only declared component is `python/src/native_dlm`. Package/build configuration
+belongs to this library, not a separate component.
+
+| First file | Responsibility |
+|---|---|
+| `python/src/native_dlm/__init__.py` | Public constructors, typed results, errors |
+| `python/src/native_dlm/client.py` | Inline choose/decide/score, metadata methods, HTTP boundary |
+| `python/src/native_dlm/models.py` | Strict request/response models, Choice/ChoiceResult, JSON state |
+| `python/src/native_dlm/errors.py` | Sanitized auth, status, transport, and response-contract errors |
+| `python/pyproject.toml` | Hatchling distribution, dependencies, Ruff/Pyright/pytest configuration |
+
+`Decider` owns one HTTPX connection pool. Each public evaluation makes one
+synchronous POST with a single named question (`decision`), bearer auth, model,
+and explicit state. Result methods validate model/usage and the appropriate
+answer, then match choice keys or score rubric to the caller's request.
+Choices require key/description objects and send criteria mapping each key to
+its description. Selection returns the exact original object with generic type
+preserved; `ChoiceResult[T]` retains it alongside raw wire metadata.
+Convenience methods return the object/bool/float without a second request.
+
+Noul conversion is inclusive (`probability >= threshold`, default 0.5). Scores
+are expected zero-based rubric positions, never normalized percentages.
+Unknown response fields are ignored for forward compatibility; known fields
+are strict. No local inference, automatic retries, redirects, persistence,
+async, logging configuration, telemetry backend, or automatic credential construction.
+
+`Decider(resource_url, deployment, credential=...)` reuses this
+boundary with `/providers/microsoft/v1/systemone` and the deployment as model.
+Optional Azure Identity supplies a cached/renewing bearer provider for the
+verified Cognitive Services scope. Each call obtains a current token before
+HTTP. Credential acquisition errors are sanitized; credentials stay caller-owned.
+`Decider(url, model, api_key=...)` uses TypeSafe's static bearer key.
+Both backends share one constructor; no lowercase alias or provider factory is public.
+
+Server base paths retain their raw URL encoding when appending `/v1/systemone`.
+HTTPS is required with token providers. API-key HTTP remains available for localhost
+tests and explicitly configured gateways. Context management or `close()`
+releases resources. Failures are exceptions, not default decisions.
+
+Tests live in `python/tests/test_client.py` (wire/decision semantics) and
+`python/tests/test_http.py` (real localhost HTTP and failure/lifecycle behavior).
+`python/tests/test_azure.py` covers Foundry routing/auth/refresh and credential ownership offline.
+The `py.typed` marker ships in the wheel. A developer-local `uv.lock` is ignored
+so personal index/mirror configuration does not become this library's policy.

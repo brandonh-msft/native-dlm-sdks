@@ -1,0 +1,49 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "native-dlm-python"
+version = "0.1.0"
+description = "Typed, inline Python decisions backed by the System One API"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "httpx>=0.28,<1",
+    "pydantic>=2.11,<3",
+]
+
+[project.optional-dependencies]
+azure = [
+    "azure-identity>=1.24,<2",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.3", "ruff>=0.9", "pyright>=1.1"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/native_dlm"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["F", "E", "W", "C90", "I", "N", "UP", "YTT", "ANN", "ASYNC", "S", "BLE", "B", "A", "C4", "T10", "PIE", "PT", "RET", "SIM", "TC", "ARG", "PTH", "PERF", "FURB", "LOG"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*.py" = ["S101"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.pyright]
+pythonVersion = "3.13"
+typeCheckingMode = "strict"
+reportMissingTypeStubs = false
+include = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"

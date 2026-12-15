@@ -1,0 +1,12 @@
+{
+  "roots": ["python/src"],
+  "docs_dir": "docs/context/architecture",
+  "components": [
+    {
+      "path": "python/src/native_dlm",
+      "doc": "docs/context/architecture/README.md",
+      "description": "User-requested inline Python decision library"
+    }
+  ],
+  "exempt": []
+}

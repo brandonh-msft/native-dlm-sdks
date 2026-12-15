@@ -1,0 +1,42 @@
+# Native DLM SDKs
+
+Idiomatic inline decisions backed by the [System One API](https://docs.typesafe.ai/api/system-one).
+This repository houses language SDKs.
+
+| SDK | Package / import | Documentation |
+|---|---|---|
+| Python 3.13+ | `native-dlm-python` / `native_dlm` | [Usage and API](python/README.md) |
+
+Choices carry both a key and a description. Each call supplies the state to
+evaluate, and selection returns the original matching choice object rather
+than just its key. Boolean decisions and rubric-based scores fit directly into
+ordinary control flow. See the Python guide for examples and response metadata.
+
+Python supports both TypeSafe API keys and Microsoft Foundry with injected
+Azure credentials, including system/user-assigned managed identity.
+See [Foundry usage](python/README.md#microsoft-foundry-and-managed-identity).
+Both providers use the same decision contract.
+
+## Development
+
+Install [uv](https://docs.astral.sh/uv/) and Python 3.13+, then run from the root:
+
+```shell
+uv sync --directory python --extra azure
+uv run --directory python --extra azure pytest
+uv run --directory python --extra azure ruff check .
+uv run --directory python --extra azure ruff format --check .
+uv run --directory python --extra azure pyright
+uv build --directory python
+```
+
+Tests use fixtures and a localhost HTTP server, never credentials or paid
+inference. Build artifacts go to `python/dist/`. The source package and tests
+live under `python/src/` and `python/tests/`.
+
+## Cross-language contract
+
+[AGENTS.md](AGENTS.md) defines mandatory behavioral parity for every implemented
+SDK. New features, fixes, and contract changes must update all supported SDKs,
+their tests, and their docs together. Future SDKs are not supported until they
+implement the current shared contract; language-specific API spellings may differ.
