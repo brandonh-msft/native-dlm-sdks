@@ -9,16 +9,19 @@ This repository houses language SDKs.
 | SDK | Package / import | Documentation |
 |---|---|---|
 | Python 3.13+ | `native-dlm` / `native_dlm` | [Usage and API](python/README.md) |
+| TypeScript / Node 20+ | `native-dlm` | [Usage and API](typescript/README.md) |
+
+The TypeScript package is not yet published to npm.
 
 Choices carry both a key and a description. Each call supplies the state to
 evaluate, and selection returns the original matching choice object rather
 than just its key. Boolean decisions and rubric-based scores fit directly into
-ordinary control flow. See the Python guide for examples and response metadata.
+ordinary control flow. See each SDK guide for examples and response metadata.
 
-Python supports both TypeSafe API keys and Microsoft Foundry with injected
-Azure credentials, including system/user-assigned managed identity.
-See [Foundry usage](python/README.md#microsoft-foundry-and-managed-identity).
-Both providers use the same decision contract.
+Both SDKs support TypeSafe API keys and Microsoft Foundry with injected Azure
+credentials, including system/user-assigned managed identity. See the
+[Python](python/README.md#microsoft-foundry-and-managed-identity) and
+[TypeScript](typescript/README.md#microsoft-foundry) Foundry guides.
 
 ## Development
 
@@ -38,6 +41,21 @@ uv build --directory python
 Tests use fixtures and a localhost HTTP server, never credentials or paid
 inference. Build artifacts go to `python/dist/`. The source package and tests
 live under `python/src/` and `python/tests/`.
+
+For TypeScript, install [pnpm](https://pnpm.io/) and run:
+
+```shell
+pnpm --dir typescript install --frozen-lockfile
+pnpm --dir typescript lint
+pnpm --dir typescript format
+pnpm --dir typescript typecheck
+pnpm --dir typescript coverage
+pnpm --dir typescript build
+```
+
+CI checks Node 20, 22, 24, and 26. Foundry needs Node 22 or later.
+The [npm release workflow](docs/context/operations/typescript-publishing.md)
+stays disabled until its trusted publisher is configured and explicitly enabled.
 
 `Python CI` runs on PRs targeting `main` and pushes to `main`.
 Python checks run only when Python package or build inputs change. Unrelated docs

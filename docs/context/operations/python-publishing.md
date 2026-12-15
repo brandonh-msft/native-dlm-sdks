@@ -3,7 +3,6 @@
 The GitHub repository is
 [`brandonh-msft/native-dlm-sdks`](https://github.com/brandonh-msft/native-dlm-sdks).
 The PyPI distribution is `native-dlm`; Python imports use `native_dlm`.
-Only the Python SDK is implemented.
 
 ## What runs
 

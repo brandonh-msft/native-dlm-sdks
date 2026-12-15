@@ -1,0 +1,74 @@
+name: TypeScript CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "typescript/**"
+      - ".github/workflows/typescript-ci.yml"
+      - ".github/workflows/typescript-publish.yml"
+      - ".github/scripts/typescript_*"
+      - ".github/scripts/test_typescript_*"
+  push:
+    branches: [main]
+    paths:
+      - "typescript/**"
+      - ".github/workflows/typescript-ci.yml"
+      - ".github/workflows/typescript-publish.yml"
+      - ".github/scripts/typescript_*"
+      - ".github/scripts/test_typescript_*"
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["20", "22", "24", "26"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@c336a2788d9774dccfdeb4823a5058ccc9f07453 # v4.3.0
+        with:
+          version: 10.30.3
+          run_install: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: pnpm --dir typescript install --frozen-lockfile
+      - run: pnpm --dir typescript lint
+      - run: pnpm --dir typescript format
+      - run: pnpm --dir typescript typecheck
+      - run: pnpm --dir typescript coverage
+        if: matrix.node != '20'
+      - run: pnpm --dir typescript test
+        if: matrix.node == '20'
+      - run: pnpm --dir typescript build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.node != '20'
+        with:
+          name: typescript-coverage-${{ matrix.node }}
+          path: typescript/coverage
+          if-no-files-found: error
+          retention-days: 14
+      - run: python3 -m unittest discover -s .github/scripts -p "test_typescript_*.py"
+
+  checks-complete:
+    name: TypeScript checks
+    needs: checks
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every supported Node version
+        env:
+          RESULT: ${{ needs.checks.result }}
+        run: test "$RESULT" = "success"
+      - name: TypeScript release eligible
+        run: echo "All supported Node versions passed."

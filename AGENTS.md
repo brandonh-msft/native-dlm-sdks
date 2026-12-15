@@ -3,10 +3,11 @@
 ## Layout and scope
 
 This is a multi-language SDK monorepo for the System One decision API.
-Python is currently the **only implemented SDK**:
+Python and TypeScript are the implemented SDKs:
 
 - `python/`: Python distribution, package manifest, local lock/environment,
   source, tests, and language-specific usage.
+- `typescript/`: TypeScript package, lockfile, source, tests, and usage.
 - `docs/context/`, `docs/brainstorms/`, `docs/plans/`: shared context and workflow
   requirements, plans, and evidence. Keep these accurate when scope changes.
 - `config/architecture-components.json`: declared source component boundary.
@@ -39,6 +40,13 @@ Python uses a typed `src` layout, Hatchling, HTTPX, and Pydantic v2. Preserve
 regressions in the existing tests rather than weakening checks or swallowing
 errors. Keep dependencies direct and changes proportionate.
 
+TypeScript uses pnpm. Run `pnpm --dir typescript install --frozen-lockfile`,
+`pnpm --dir typescript typecheck`, `pnpm --dir typescript coverage`, and
+`pnpm --dir typescript build`. Run `pnpm --dir typescript lint` and
+`pnpm --dir typescript format` for lint and formatting checks. API-key use supports Node 20+; Foundry use
+requires Node 22+ and the optional `@azure/identity` peer. Do not publish
+packages without authorization.
+
 ## Mandatory cross-language parity
 
 Use https://docs.typesafe.ai/api/system-one as the wire contract. Every
@@ -53,7 +61,8 @@ Use https://docs.typesafe.ai/api/system-one as the wire contract. Every
   Foundry uses `/providers/microsoft/v1/systemone`, an Entra bearer token, and
   the deployment name in `model`. State is the content being
   evaluated, not a substitute for describing the available choices.
-- Support injected synchronous Azure credentials, including system/user-assigned
+- Support injected Azure credentials (synchronous in Python and asynchronous in
+  TypeScript), including system/user-assigned
   managed identity. Use the model-specific documented scope
   `https://cognitiveservices.azure.com/.default`, not generic Foundry scope.
   Require HTTPS; obtain a current token on every call through the Azure SDK's

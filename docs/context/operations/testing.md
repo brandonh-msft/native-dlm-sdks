@@ -14,6 +14,27 @@ CI uploads the XML as `python-coverage-<version>` for each matrix job, including
 failed test runs when a report is available. Reports are retained for 14 days.
 Coverage measures `native_dlm`, not tests or release tooling.
 
+## TypeScript
+
+Run these commands from the repository root:
+
+```shell
+pnpm --dir typescript install --frozen-lockfile
+pnpm --dir typescript lint
+pnpm --dir typescript format
+pnpm --dir typescript typecheck
+pnpm --dir typescript coverage
+pnpm --dir typescript build
+python -m unittest discover -s .github/scripts -p "test_typescript_*.py"
+```
+
+The TypeScript coverage gate requires 80% in each reported category. Tests use
+mock responses, fake Azure credentials, and localhost HTTP. CI tests Node 20,
+22, 24, and 26; Foundry tests require Node 22 or later. Release-helper tests
+mock GitHub and npm metadata and do not publish packages.
+
+## Python
+
 | Command | Scope |
 |---|---|
 | `uv run --directory python --extra azure pytest` | Offline contract/auth suite and localhost HTTP round trip |

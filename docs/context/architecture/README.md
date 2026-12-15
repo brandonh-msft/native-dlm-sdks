@@ -1,7 +1,7 @@
 # Architecture
 
-The only declared component is `python/src/native_dlm`. Package/build configuration
-belongs to this library, not a separate component.
+The declared components are `python/src/native_dlm` and `typescript/src`.
+Each component owns its package and build configuration.
 
 | First file | Responsibility |
 |---|---|
@@ -24,8 +24,8 @@ Convenience methods return the object/bool/float without a second request.
 Noul conversion is inclusive (`probability >= threshold`, default 0.5). Scores
 are expected zero-based rubric positions, never normalized percentages.
 Unknown response fields are ignored for forward compatibility; known fields
-are strict. No local inference, automatic retries, redirects, persistence,
-async, logging configuration, telemetry backend, or automatic credential construction.
+are strict. Python has no local inference, automatic retries, redirects, persistence,
+async calls, logging configuration, telemetry backend, or automatic credential construction.
 
 `Decider(resource_url, deployment, credential=...)` reuses this
 boundary with `/providers/microsoft/v1/systemone` and the deployment as model.
@@ -49,6 +49,15 @@ The `py.typed` marker ships in the wheel. A developer-local `uv.lock` is ignored
 so personal index/mirror configuration does not become this library's policy.
 
 The distribution is `native-dlm`; the import namespace remains `native_dlm`.
-Build/release support is part of this existing Python component, not another SDK.
 See [CI and publishing](../operations/python-publishing.md) for the workflow
 trust boundary, immutable tag records and retry handling.
+
+## TypeScript
+
+`typescript/src/index.ts` provides the same decision contract with asynchronous
+methods and the Fetch API. A choice result retains the original object. An
+optional Azure Identity peer provides cached tokens for Foundry calls. The
+client rejects redirects and does not retry decisions. Offline tests cover the
+wire format, credential handling, validation, and local HTTP behavior.
+See [TypeScript CI and publishing](../operations/typescript-publishing.md) for
+the release gate and npm setup.

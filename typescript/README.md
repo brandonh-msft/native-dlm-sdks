@@ -1,0 +1,85 @@
+# TypeScript SDK
+
+Make typed decisions using the System One API. Every call supplies the state to
+evaluate. Calls return promises.
+
+The npm package is not published yet. After publication, install it with
+`pnpm add native-dlm`. To try a local checkout, run
+`pnpm add D:\path\to\native-dlm-sdks\typescript` from your application.
+
+```typescript
+import { Decider } from "native-dlm";
+
+const client = new Decider("https://api.typesafe.ai", "jev-latest", {
+  apiKey: process.env.TYPESAFE_API_KEY!,
+});
+
+const options = [
+  { key: "billing", description: "Payments and charges" },
+  { key: "technical", description: "Software errors" },
+];
+const selected = await client.choose("Route this request", options, {
+  state: { message: "I was charged twice" },
+});
+const isUrgent = await client.decide("Is this urgent?", {
+  state: "Service unavailable",
+});
+const score = await client.score("Rate urgency", ["Can wait", "Soon", "Now"], {
+  state: "Service unavailable",
+});
+client.close();
+```
+
+`choose` returns the original option. Each option needs a nonblank `key` and
+`description`, and keys must be unique. Pass 1–255 options.
+
+`decide` returns true when the service probability is at least `threshold`
+(default 0.5). `score` returns a potentially fractional value on the zero-based
+scale defined by the ordered rubric; provide 1–10 levels.
+
+Use `chooseResult`, `decideResult`, or `scoreResult` to retain the raw answer,
+actual model, and token usage. The service may return a model name different
+from the requested alias.
+
+## Microsoft Foundry
+
+Supply an Azure token credential instead of `apiKey`. Install
+`@azure/identity` 4.14.1 or later in your application, use Node 22 or later,
+and use an HTTPS Foundry endpoint. API-key-only use supports Node 20 or later
+without Azure. The SDK obtains a current token for each call through Azure's
+caching provider, using the `https://cognitiveservices.azure.com/.default`
+scope. It does not close the credential or retry decisions.
+
+```shell
+pnpm add @azure/identity
+```
+
+```typescript
+import { DefaultAzureCredential } from "@azure/identity";
+import { Decider } from "native-dlm";
+
+const credential = new DefaultAzureCredential();
+const client = new Decider(
+  "https://example.openai.azure.com",
+  "deployment-name",
+  {
+    credential,
+  },
+);
+const result = await client.decideResult("Is this relevant?", {
+  state: "A support request",
+});
+client.close();
+```
+
+The client uses a 30-second timeout by default; `timeout` changes it in
+milliseconds. It does not follow redirects. Failures use `APIError`,
+`AuthenticationError`, `TransportError`, or `InvalidResponseError`; invalid
+inputs throw `TypeError`. Provider bodies, tokens, and state are not included
+in error messages.
+
+## Development
+
+Use pnpm. Run `pnpm install`, `pnpm lint`, `pnpm format`, `pnpm typecheck`,
+`pnpm coverage`, and `pnpm build` from this directory. Tests do not make paid
+model calls.
