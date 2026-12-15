@@ -35,8 +35,8 @@ inference. Build artifacts go to `python/dist/`. The source package and tests
 live under `python/src/` and `python/tests/`.
 
 `Python CI` runs on PRs targeting `main` and pushes to `main`.
-The separate publishing workflow creates a patch-version tag and publishes
-only after successful main-push CI. See the
+The separate publishing workflow creates a patch-version tag, publishes to PyPI,
+and creates a GitHub Release only after successful main-push CI. See the
 [first-time PyPI setup](docs/context/operations/python-publishing.md) for the
 required repository settings, package metadata and retry behavior.
 

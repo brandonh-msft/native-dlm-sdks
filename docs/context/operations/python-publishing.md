@@ -23,8 +23,10 @@ publishing-workflow revision; no downloaded CI artifact is executed.
 Publishing runs only when the repository variable `PYPI_PUBLISH_ENABLED`
 equals the lowercase string `true`. The Project configured this variable and
 the `pypi` environment; both were independently read back. The environment
-allows deployment from `main` only. No workflow has been delivered by this
-worktree, and main branch protection and tag rules are still missing.
+allows deployment from `main` only. The delivered workflow published `0.1.1`.
+Main now requires a pull request and up-to-date **Python checks**, with no
+bypass. Matching release tags cannot be updated or deleted; creation is allowed.
+The GitHub Release addition is local and not yet delivered.
 
 ## PyPI Trusted Publisher properties
 
@@ -52,7 +54,8 @@ the distribution metadata.
 No PyPI API token, username/password secret or Microsoft account is needed.
 The publishing job uses GitHub OpenID Connect (OIDC) to obtain short-lived
 PyPI credentials. Only that job has `id-token: write`; build jobs cannot
-publish, and only the tag-reservation job has `contents: write`.
+publish. Only the tag-reservation and GitHub Release jobs have `contents: write`;
+the GitHub Release job has no OIDC publishing permission.
 
 ## Configure GitHub before enabling
 
@@ -72,12 +75,11 @@ publish, and only the tag-reservation job has `contents: write`.
    unrestricted bypass. Allow the release workflow to create new matching
    tags. Do not impose a tag-creation rule that blocks its `GITHUB_TOKEN`;
    resolve that policy explicitly rather than adding a broad bypass or PAT.
-   The workflow never changes main, force-pushes, deletes tags or writes releases.
+   The workflow never changes main, force-pushes, deletes tags or updates releases.
 4. Review the package metadata below and ensure the Trusted Publisher matches.
    Then create repository Actions variable **PYPI_PUBLISH_ENABLED=true**.
    Enable only after all prerequisites are reviewed. The variable is already
-   enabled, but these local files do not create branch/tag protection or deliver
-   the workflows to main. Live publication remains unverified.
+   enabled. Repository rules are configured separately from workflow files.
 
 ## Version and retry rules
 
@@ -116,12 +118,33 @@ main or the version ledger.
 | Artifact expired or unavailable | Stop; restore the exact retained bytes from a verified backup, not a rebuilt substitute |
 | Network/OIDC/upload error | Fail visibly; resolve it and rerun the original release, not a new version |
 | Main rewritten or source older than last release | Stop; no tag or package overwrite |
+| GitHub Release missing after completed PyPI upload | Rerun the original workflow; create the release using its existing tag and verified artifact |
+| GitHub Release response lost | Read the release by tag on retry; reuse it only if its metadata matches the release record |
+| Existing GitHub Release conflicts | Stop; do not edit, delete or replace it |
 
 PyPI files are immutable, including deleted filenames. Do not delete a tag or
 release to make a retry work. Keep a verified artifact backup for releases
 that might need recovery after GitHub retention expires. A tag is a reserved
 version record, **not proof of a completed PyPI upload**; the final verification
 step confirms both distribution hashes.
+
+## GitHub Releases
+
+Future workflow executions create a published, non-prerelease GitHub Release
+after verifying the PyPI upload. Its name is `native-dlm X.Y.Z` and its tag is
+the existing `python-vX.Y.Z` tag pointing to the tested commit. Release notes
+link to PyPI and that commit, and include the two distribution hashes plus a
+fingerprint of the tag's release record. Distribution files remain on PyPI;
+this step does not upload GitHub assets or mark the release as the repository's
+latest release, so other language SDKs can use their own release policy.
+
+The step checks for an existing release before creating one. Matching releases
+are reused without mutation. A different tag, target, title, body, draft state
+or prerelease state stops the workflow. An interrupted creation is recovered
+by rereading the existing release on the next attempt, not by overwriting it.
+The workflow's existing serialization covers this step too.
+
+This change does not retrospectively create a GitHub Release for `0.1.1`.
 
 ## Package metadata: required vs recommended
 
@@ -156,10 +179,13 @@ uv run --directory python --extra azure pytest
 uv build --directory python
 ```
 
-Offline tests cover release assignment, trust gates, ordering and hash-based
-recovery. They cannot prove the live GitHub environment/tag rules, account
-publisher configuration or OIDC upload. Verify those on the first owner-approved
-main release. Never call a local build a published package.
+Offline tests cover release assignment, trust gates, ordering, hash-based
+recovery, and GitHub Release creation, matching retries and conflicts.
+The delivered `0.1.1` release verified live OIDC publication and tag creation:
+both PyPI file hashes matched the immutable tag. Immediate PyPI metadata
+visibility initially failed verification; the original failed job succeeded
+on retry after the hashes were checked. The new GitHub Release step has only
+been validated locally. Never call a local build a published package.
 
 Local validation passed on the integrated main base:
 126 tests and 17 subtests, source/helper lint and format checks, strict typing,
@@ -168,10 +194,15 @@ version change to 0.1.1 passed all 109 SDK tests and Twine 7.0.0 checks. The
 manifest CLI accepted the real distributions and rejected a deliberately wrong
 digest. The original artifacts and source were not changed by that negative check.
 
+The GitHub Release helper passes its 19 tests and 23 subtests, Ruff lint/format
+and strict typing. No retrospective GitHub Release or remote mutation was
+performed for this addition.
+
 Actionlint 1.7.12 passes the workflow syntax it supports. It does not yet
 recognize GitHub's documented `concurrency.queue: max`; validation ignored only
 that exact diagnostic and checked the property separately against GitHub's
-current concurrency documentation. Live Actions acceptance remains unverified.
+current concurrency documentation. The delivered workflow used it successfully;
+the new job's live execution remains unverified.
 
 The build receipt ignores uv's generated `.gitignore` marker and records only
 the expected wheel/sdist; any other unexpected artifact file stops the release.
@@ -180,6 +211,7 @@ the expected wheel/sdist; any other unexpected artifact file stops the release.
 
 - [GitHub workflow_run security and event rules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run)
 - [GitHub concurrency and queue limits](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+- [GitHub Releases REST API](https://docs.github.com/en/rest/releases/releases#create-a-release)
 - [PyPI pending publishers and name availability](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
 - [PyPI OIDC publishing](https://docs.pypi.org/trusted-publishers/using-a-publisher/)
 - [Python package metadata](https://packaging.python.org/en/latest/guides/writing-pyproject-toml/)

@@ -180,6 +180,38 @@ def remote_files(receipt: dict[str, Any], complete: bool = False) -> bool:
     return done
 
 
+def github_release(repo: str, receipt: dict[str, Any]) -> None:
+    tag = PREFIX + receipt["version"]
+    digest = hashlib.sha256(json.dumps(receipt, sort_keys=True).encode("utf-8")).hexdigest()
+    body = (
+        f"Published [{PROJECT} {receipt['version']}]"
+        f"(https://pypi.org/project/{PROJECT}/{receipt['version']}/).\n\n"
+        f"Tested source: [{receipt['source']}]"
+        f"(https://github.com/{repo}/commit/{receipt['source']}).\n\n"
+        "Distribution SHA-256 hashes:\n\n"
+        + "".join(f"- `{name}`: `{value}`\n" for name, value in sorted(receipt["files"].items()))
+        + f"\nRelease record SHA-256: `{digest}`.\n"
+    )
+    expected = {
+        "tag_name": tag,
+        "target_commitish": receipt["source"],
+        "name": f"{PROJECT} {receipt['version']}",
+        "body": body,
+        "draft": False,
+        "prerelease": False,
+    }
+    existing = https_json("api.github.com", f"/repos/{repo}/releases/tags/{tag}", missing_ok=True)
+    actual = (
+        json.loads(existing)
+        if existing is not None
+        else github(f"repos/{repo}/releases", expected | {"make_latest": "false"})
+    )
+    require(
+        type(actual) is dict and all(actual.get(key) == value for key, value in expected.items()),
+        "GitHub Release conflicts with the immutable release record; never overwrite it.",
+    )
+
+
 def choose(
     run: dict[str, Any],
     ledger: list[dict[str, Any]],
@@ -346,10 +378,12 @@ def main() -> None:
             {"ref": f"refs/tags/{PREFIX}{receipt['version']}", "sha": tag["sha"]},
         )
         return
-    require(command in {"verify", "complete"}, "Unknown release command.")
+    require(command in {"verify", "complete", "github-release"}, "Unknown release command.")
     ledger = records(repo)
     require(receipt in ledger, "Artifact has no matching immutable release tag.")
-    remote_files(receipt, complete=command == "complete")
+    remote_files(receipt, complete=command != "verify")
+    if command == "github-release":
+        github_release(repo, receipt)
 
 
 if __name__ == "__main__":

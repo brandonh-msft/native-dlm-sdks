@@ -61,6 +61,79 @@ def metadata(record: dict[str, Any], names: list[str] | None = None) -> dict[str
 
 
 class ReleaseTests(unittest.TestCase):
+    @patch.object(release, "https_json", return_value=None)
+    @patch.object(release, "github")
+    def test_github_release_creation_and_retry_preserve_exact_record(
+        self, github: MagicMock, https_json: MagicMock
+    ) -> None:
+        def created(_path: str, payload: dict[str, Any]) -> dict[str, Any]:
+            return payload
+
+        github.side_effect = created
+        record = receipt()
+        release.github_release(REPO, record)
+        path, payload = github.call_args.args
+        assert path == f"repos/{REPO}/releases"
+        assert payload["tag_name"] == "python-v0.1.1"
+        assert payload["target_commitish"] == SHA
+        assert payload["make_latest"] == "false"
+        assert not payload["draft"]
+        assert not payload["prerelease"]
+        for name, digest in record["files"].items():
+            assert name in payload["body"]
+            assert digest in payload["body"]
+        https_json.assert_called_once_with(
+            "api.github.com", f"/repos/{REPO}/releases/tags/python-v0.1.1", missing_ok=True
+        )
+        https_json.return_value = json.dumps(payload)
+        github.reset_mock()
+        release.github_release(REPO, record)
+        github.assert_not_called()
+
+        for change in [
+            {"body": "manual release"},
+            {"target_commitish": "b" * 40},
+            {"tag_name": "python-v0.1.2"},
+            {"draft": True},
+            {"prerelease": True},
+            {"name": "different"},
+        ]:
+            https_json.return_value = json.dumps(payload | change)
+            with (
+                self.subTest(change=change),
+                pytest.raises(release.ReleaseError, match="conflicts"),
+            ):
+                release.github_release(REPO, record)
+            github.assert_not_called()
+
+    @patch.object(release, "github_release")
+    def test_github_release_requires_verified_tag_and_completed_pypi(
+        self, github_release: MagicMock
+    ) -> None:
+        record = receipt()
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            for name in record["files"]:
+                (directory / name).write_bytes(b"wheel" if name.endswith(".whl") else b"sdist")
+            (directory / "release.json").write_text(json.dumps(record))
+            with (
+                patch.object(release, "context", return_value=(REPO, run())),
+                patch.object(release, "records", return_value=[record]) as records,
+                patch.object(release, "pypi", return_value=metadata(record)) as pypi,
+                patch("sys.argv", ["python_release.py", "github-release", str(directory)]),
+            ):
+                release.main()
+                github_release.assert_called_once_with(REPO, record)
+                github_release.reset_mock()
+                pypi.return_value = metadata(record, [next(iter(record["files"]))])
+                with pytest.raises(release.ReleaseError, match="incomplete"):
+                    release.main()
+                github_release.assert_not_called()
+                records.return_value = []
+                with pytest.raises(release.ReleaseError, match="matching immutable"):
+                    release.main()
+                github_release.assert_not_called()
+
     def test_only_successful_main_push_from_same_repo(self) -> None:
         assert release.trigger({"workflow_run": run()}, REPO)["head_sha"] == SHA
         cases = [
