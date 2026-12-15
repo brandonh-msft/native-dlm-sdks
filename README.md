@@ -1,5 +1,8 @@
 # Native DLM SDKs
 
+[![PyPI version](https://img.shields.io/pypi/v/native-dlm)](https://pypi.org/project/native-dlm/)
+[![Python CI](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/python-ci.yml/badge.svg?branch=main)](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/python-ci.yml?query=branch%3Amain)
+
 Idiomatic inline decisions backed by the [System One API](https://docs.typesafe.ai/api/system-one).
 This repository houses language SDKs.
 
