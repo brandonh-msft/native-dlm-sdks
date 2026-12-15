@@ -3,5 +3,5 @@
   "typeCheckingMode": "strict",
   "reportMissingTypeStubs": false,
   "extraPaths": ["."],
-  "include": ["python_release.py", "test_python_release.py"]
+  "include": ["python_*.py", "test_python_*.py"]
 }

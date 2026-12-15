@@ -25,6 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
+      release: ${{ steps.changes.outputs.release }}
       version: ${{ steps.plan.outputs.version }}
       source: ${{ steps.plan.outputs.source }}
       artifact: ${{ steps.plan.outputs.artifact }}
@@ -36,18 +37,25 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: .github
+      - id: changes
+        name: Check tested Python release eligibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/python_release.py eligible
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.changes.outputs.release == 'true'
         with:
           python-version: "3.15"
           enable-cache: false
       - id: plan
+        if: steps.changes.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run --no-project python .github/scripts/python_release.py plan
 
   build:
     needs: plan
-    if: needs.plan.outputs.existing == 'false'
+    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.existing == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -102,7 +110,7 @@ jobs:
 
   reserve:
     needs: [plan, build]
-    if: needs.plan.outputs.existing == 'false'
+    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.existing == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -129,7 +137,7 @@ jobs:
   publish:
     needs: [plan, build, reserve]
     if: >-
-      always() && needs.plan.result == 'success' &&
+      always() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
       (needs.plan.outputs.existing == 'true' || needs.reserve.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 15

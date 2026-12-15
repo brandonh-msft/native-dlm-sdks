@@ -262,13 +262,59 @@ def context() -> tuple[str, dict[str, Any]]:
     require(
         live["head_sha"] == run["head_sha"]
         and live["workflow_id"] == run["workflow_id"]
+        and live["run_attempt"] == run["run_attempt"]
         and live["path"] == ".github/workflows/python-ci.yml",
         "Trigger no longer matches tested CI.",
     )
     return repo, run
 
 
+def ci_requires_release(repo: str, run: dict[str, Any]) -> bool:
+    attempt = run["run_attempt"]
+    require(type(attempt) is int and attempt > 0, "Invalid CI attempt.")
+    jobs = pages(
+        f"repos/{repo}/actions/runs/{run['id']}/attempts/{attempt}/jobs?per_page=100", "jobs"
+    )
+    checks = [job for job in jobs if job["name"] == "Python checks"]
+    require(len(checks) == 1, "CI must have exactly one required Python check.")
+    check = checks[0]
+    require(
+        check["head_sha"] == run["head_sha"]
+        and check["run_id"] == run["id"]
+        and check["run_attempt"] == attempt
+        and check["status"] == "completed"
+        and check["conclusion"] == "success",
+        "Required Python check does not match the successful tested CI attempt.",
+    )
+    markers = [step for step in check["steps"] if step["name"] == "Python release eligible"]
+    # Older CI ran Python unconditionally and has no path-eligibility marker.
+    if not markers:
+        passed = {
+            step["name"]
+            for step in check["steps"]
+            if step["status"] == "completed" and step["conclusion"] == "success"
+        }
+        require(
+            "Require every supported Python version" in passed
+            or {"Lint", "Format", "Type check", "Test", "Test release safety", "Build package"}
+            <= passed,
+            "CI omitted the Python release eligibility check.",
+        )
+        return True
+    require(
+        len(markers) == 1
+        and markers[0]["status"] == "completed"
+        and markers[0]["conclusion"] in {"success", "skipped"},
+        "Invalid Python release eligibility check.",
+    )
+    return markers[0]["conclusion"] == "success"
+
+
 def plan(repo: str, run: dict[str, Any]) -> dict[str, Any]:
+    require(
+        ci_requires_release(repo, run),
+        "Python build inputs did not change; no release is permitted.",
+    )
     ledger = records(repo)
     prior = pages(
         f"repos/{repo}/actions/workflows/{run['workflow_id']}/runs?event=push&branch=main&per_page=100",
@@ -278,7 +324,19 @@ def plan(repo: str, run: dict[str, Any]) -> dict[str, Any]:
         len(prior) < 1000,
         "CI history exceeds the API inventory limit; establish a reviewed release baseline.",
     )
-    chosen = choose(run, ledger, prior, pypi())
+    released_sources = {item["source"] for item in ledger}
+    relevant_prior = [
+        item
+        for item in prior
+        if not (
+            item["run_number"] < run["run_number"]
+            and item["status"] == "completed"
+            and item["conclusion"] == "success"
+            and item["head_sha"] not in released_sources
+            and not ci_requires_release(repo, item)
+        )
+    ]
+    chosen = choose(run, ledger, relevant_prior, pypi())
     if ledger and "files" not in chosen:
         comparison = github(f"repos/{repo}/compare/{ledger[-1]['source']}...{run['head_sha']}")
         require(
@@ -333,6 +391,11 @@ def main() -> None:
         )
         return
     repo, run = context()
+    if command == "eligible":
+        required = str(ci_requires_release(repo, run)).lower()
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+            output.write(f"release={required}\n")
+        return
     if command == "plan":
         chosen = plan(repo, run)
         existing = "files" in chosen

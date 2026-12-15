@@ -1,4 +1,4 @@
 extend = "../../python/pyproject.toml"
 
 [lint.per-file-ignores]
-"test_python_release.py" = ["S101"]
+"test_python_*.py" = ["S101"]

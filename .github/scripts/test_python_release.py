@@ -22,6 +22,7 @@ def run(number: int = 1, sha: str = SHA) -> dict[str, Any]:
     return {
         "id": number * 100,
         "run_number": number,
+        "run_attempt": 1,
         "head_sha": sha,
         "conclusion": "success",
         "event": "push",
@@ -60,7 +61,159 @@ def metadata(record: dict[str, Any], names: list[str] | None = None) -> dict[str
     }
 
 
+def check_job(marker: str | None = "success") -> dict[str, Any]:
+    return {
+        "name": "Python checks",
+        "run_id": 100,
+        "run_attempt": 1,
+        "head_sha": SHA,
+        "status": "completed",
+        "conclusion": "success",
+        "steps": (
+            [
+                {
+                    "name": "Require every supported Python version",
+                    "status": "completed",
+                    "conclusion": "success",
+                }
+            ]
+            if marker is None
+            else [{"name": "Python release eligible", "status": "completed", "conclusion": marker}]
+        ),
+    }
+
+
 class ReleaseTests(unittest.TestCase):
+    @patch.object(release, "pages")
+    def test_release_eligibility_uses_exact_ci_attempt_not_artifacts(
+        self, pages: MagicMock
+    ) -> None:
+        for marker, expected in [("success", True), ("skipped", False), (None, True)]:
+            pages.return_value = [check_job(marker)]
+            with self.subTest(marker=marker):
+                assert release.ci_requires_release(REPO, run()) is expected
+            pages.assert_called_with(
+                f"repos/{REPO}/actions/runs/100/attempts/1/jobs?per_page=100", "jobs"
+            )
+        pages.return_value = [
+            check_job(None)
+            | {
+                "steps": [
+                    {"name": name, "status": "completed", "conclusion": "success"}
+                    for name in [
+                        "Lint",
+                        "Format",
+                        "Type check",
+                        "Test",
+                        "Test release safety",
+                        "Build package",
+                    ]
+                ]
+            }
+        ]
+        assert release.ci_requires_release(REPO, run())
+
+    @patch.object(release, "pages")
+    def test_invalid_or_mismatched_ci_cannot_authorize_release(self, pages: MagicMock) -> None:
+        invalid_jobs: list[list[dict[str, Any]]] = [
+            [],
+            [check_job(), check_job()],
+            [check_job() | {"head_sha": "b" * 40}],
+            [check_job() | {"run_id": 200}],
+            [check_job() | {"run_attempt": 2}],
+            [check_job() | {"conclusion": "failure"}],
+            [check_job() | {"steps": []}],
+            [check_job("failure")],
+            [check_job("cancelled")],
+        ]
+        for jobs in invalid_jobs:
+            pages.return_value = jobs
+            with self.subTest(jobs=jobs), pytest.raises(release.ReleaseError):
+                release.ci_requires_release(REPO, run())
+
+    @patch.object(release, "records")
+    @patch.object(release, "ci_requires_release", return_value=False)
+    def test_unrelated_ci_cannot_allocate_a_version_or_touch_tags(
+        self, eligibility: MagicMock, records: MagicMock
+    ) -> None:
+        with pytest.raises(release.ReleaseError, match="no release"):
+            release.plan(REPO, run())
+        eligibility.assert_called_once_with(REPO, run())
+        records.assert_not_called()
+
+    @patch.object(release, "github", return_value={"status": "identical"})
+    @patch.object(release, "pypi", return_value=None)
+    @patch.object(release, "records", return_value=[])
+    @patch.object(release, "pages", return_value=[run(1, "b" * 40)])
+    @patch.object(release, "ci_requires_release", side_effect=[True, False])
+    def test_unrelated_prior_success_does_not_block_next_python_patch(
+        self,
+        eligibility: MagicMock,
+        pages: MagicMock,
+        records: MagicMock,
+        pypi: MagicMock,
+        github: MagicMock,
+    ) -> None:
+        assert release.plan(REPO, run(2)) == {"version": "0.1.1", "source": SHA}
+        assert eligibility.call_count == 2
+        pages.assert_called_once()
+        records.assert_called_once()
+        pypi.assert_called_once()
+        github.assert_called_once()
+
+    @patch.object(release, "github", return_value={"status": "identical"})
+    @patch.object(release, "pypi", return_value=None)
+    @patch.object(release, "records", return_value=[])
+    @patch.object(release, "pages", return_value=[run(1, "b" * 40)])
+    @patch.object(release, "ci_requires_release", return_value=True)
+    def test_relevant_prior_success_still_blocks_until_published(
+        self,
+        eligibility: MagicMock,
+        pages: MagicMock,
+        records: MagicMock,
+        pypi: MagicMock,
+        github: MagicMock,
+    ) -> None:
+        with pytest.raises(release.ReleaseError, match="Earlier successful"):
+            release.plan(REPO, run(2))
+        assert eligibility.call_count == 2
+        pages.assert_called_once()
+        records.assert_called_once()
+        pypi.assert_called_once()
+        github.assert_not_called()
+
+    @patch.object(release, "ci_requires_release", return_value=False)
+    @patch.object(release, "context", return_value=(REPO, run()))
+    @patch.object(release, "plan")
+    def test_unrelated_release_job_only_outputs_ineligibility(
+        self, plan: MagicMock, context: MagicMock, eligibility: MagicMock
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "output"
+            with (
+                patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}),
+                patch("sys.argv", ["python_release.py", "eligible"]),
+            ):
+                release.main()
+            assert output.read_text() == "release=false\n"
+        context.assert_called_once()
+        eligibility.assert_called_once()
+        plan.assert_not_called()
+
+    @patch.object(release, "github", return_value=run() | {"run_attempt": 2})
+    def test_changed_live_ci_attempt_cannot_replace_the_trigger(self, github: MagicMock) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            event = Path(temp) / "event.json"
+            event.write_text(json.dumps({"workflow_run": run()}))
+            with (
+                patch.dict(
+                    os.environ, {"GITHUB_REPOSITORY": REPO, "GITHUB_EVENT_PATH": str(event)}
+                ),
+                pytest.raises(release.ReleaseError, match="no longer matches"),
+            ):
+                release.context()
+        github.assert_called_once_with(f"repos/{REPO}/actions/runs/100")
+
     @patch.object(release, "https_json", return_value=None)
     @patch.object(release, "github")
     def test_github_release_creation_and_retry_preserve_exact_record(
@@ -279,11 +432,17 @@ class ReleaseTests(unittest.TestCase):
             release.records(REPO)
 
     @patch.object(release, "pypi", return_value=None)
+    @patch.object(release, "ci_requires_release", return_value=True)
     @patch.object(release, "pages", return_value=[])
     @patch.object(release, "records")
     @patch.object(release, "github")
     def test_out_of_order_or_rewritten_main_is_rejected(
-        self, github: MagicMock, records: MagicMock, pages: MagicMock, pypi: MagicMock
+        self,
+        github: MagicMock,
+        records: MagicMock,
+        pages: MagicMock,
+        eligibility: MagicMock,
+        pypi: MagicMock,
     ) -> None:
         records.return_value = [receipt(sha="b" * 40)]
         with patch.object(release, "remote_files", return_value=True):
@@ -300,6 +459,7 @@ class ReleaseTests(unittest.TestCase):
             release.plan(REPO, run())
         assert pages.called
         assert pypi.called
+        assert eligibility.called
 
     @patch.object(release, "github")
     def test_reserve_uses_tested_sha_and_never_updates_or_forces_ref(

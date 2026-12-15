@@ -12,8 +12,36 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      python: ${{ steps.changes.outputs.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changes
+        name: Detect Python build inputs
+        env:
+          BASE_SHA: ${{ github.event.before || github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.after || github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            BASE_SHA="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
+          elif [[ "$BASE_SHA" =~ ^0+$ ]]; then
+            BASE_SHA="$(git hash-object -t tree /dev/null)"
+          fi
+          git diff --name-only --no-renames -z "$BASE_SHA" "$HEAD_SHA" -- |
+            python3 .github/scripts/python_changes.py
+
   checks:
     name: Python ${{ matrix.python-version }}
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -38,23 +66,43 @@ jobs:
         run: uv run --directory python --extra azure pyright
       - name: Test
         run: uv run --directory python --extra azure pytest
+      - name: Upload SDK coverage
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-coverage-${{ matrix.python-version }}
+          path: python/coverage.xml
+          if-no-files-found: error
+          retention-days: 14
       - name: Test release safety
         run: |
           uv run --directory python ruff check ../.github/scripts
           uv run --directory python ruff format --check ../.github/scripts
           uv run --directory python pyright --project ../.github/scripts
-          uv run --directory python pytest ../.github/scripts/test_python_release.py
+          uv run --directory python pytest ../.github/scripts
       - name: Build package
         run: uv build --directory python
 
   checks-complete:
     name: Python checks
-    needs: checks
+    needs: [changes, checks]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Require every supported Python version
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          PYTHON_CHANGED: ${{ needs.changes.outputs.python }}
           RESULT: ${{ needs.checks.result }}
-        run: test "$RESULT" = "success"
+        run: |
+          test "$CHANGES_RESULT" = "success"
+          if [ "$PYTHON_CHANGED" = "false" ]; then
+            test "$RESULT" = "skipped"
+          else
+            test "$PYTHON_CHANGED" = "true"
+            test "$RESULT" = "success"
+          fi
+      - name: Python release eligible
+        if: needs.changes.outputs.python == 'true'
+        run: echo "Python build inputs changed and every supported version passed."

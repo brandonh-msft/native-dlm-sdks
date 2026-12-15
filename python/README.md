@@ -12,11 +12,12 @@ From this SDK's `python/` directory, `uv run` installs the project automatically
 uv run python -c "from native_dlm import Decider; print(Decider.__name__)"
 ```
 
-For another project, install the local checkout with
-`uv add D:\path\to\native-dlm-sdks\python`. This package has not been published.
-After the first PyPI release, install it with `uv add native-dlm` or
-`python -m pip install native-dlm`. The Python import remains `native_dlm`;
+To use the published package in another project, run `uv add native-dlm` or
+`python -m pip install native-dlm`. The Python import is `native_dlm`;
 Python identifiers cannot contain hyphens.
+
+To develop against a local SDK checkout instead, run
+`uv add D:\path\to\native-dlm-sdks\python` in the consuming project.
 
 ```python
 import os
@@ -55,11 +56,11 @@ Use a context manager or call
 
 ## Microsoft Foundry and Managed Identity
 
-Install the optional Azure integration in a consuming project:
+Install the published optional Azure integration with
+`uv add "native-dlm[azure]"` or `python -m pip install "native-dlm[azure]"`.
+For a local SDK dependency, use
 `uv add D:\path\to\native-dlm-sdks\python --extra azure`.
-After publication, use `uv add "native-dlm[azure]"` or
-`python -m pip install "native-dlm[azure]"`.
-From this SDK checkout, use `uv run --extra azure ...`.
+From this SDK checkout, run commands with `uv run --extra azure ...`.
 API-key-only users do not need Azure Identity.
 
 Use the **resource endpoint**, such as
@@ -157,6 +158,8 @@ Use `decide_result` if you need to handle uncertainty explicitly.
 Scores retain the API's scale: level positions are `0, 1, ...`, and the returned
 expected score may be fractional. A three-level rubric returns a value in
 `[0, 2]`, not a normalized percentage. There is no implicit default rubric.
+The response legend must match the requested JSON rubric: booleans differ from
+numbers, array order matters, and object key order does not.
 
 Python reserves `if` and `is`, so use `decide(...)`, `==`, `is True`, and normal
 numeric comparisons instead of `.if(...)` or `.is(...)`.
@@ -257,6 +260,8 @@ uv build
 Tests use HTTPX's in-process transport and a localhost HTTP server. They require
 no API key and make no paid inference calls. They verify the documented wire
 contract, not the quality of a live model's decisions.
+`pytest` prints SDK coverage, writes `coverage.xml`, and fails below 80% coverage.
+CI retains a separate XML artifact for each supported Python version.
 The library does not pin a package index; configure an approved mirror locally
 if needed. Its developer-local `uv.lock` is ignored rather than committing
 machine-specific index URLs.

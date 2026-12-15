@@ -40,9 +40,10 @@ inference. Build artifacts go to `python/dist/`. The source package and tests
 live under `python/src/` and `python/tests/`.
 
 `Python CI` runs on PRs targeting `main` and pushes to `main`.
-The required `Python checks` job passes only when every supported-version job passes.
+Python checks run only when Python package or build inputs change. Unrelated docs
+and other SDKs complete the required `Python checks` status without running Python.
 The separate publishing workflow creates a patch-version tag, publishes to PyPI,
-and creates a GitHub Release only after successful main-push CI. See the
+and creates a GitHub Release only after relevant main-push CI passes. See the
 [first-time PyPI setup](docs/context/operations/python-publishing.md) for the
 required repository settings, package metadata and retry behavior.
 

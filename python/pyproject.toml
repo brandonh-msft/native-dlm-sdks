@@ -29,7 +29,12 @@ azure = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=9.2.0", "ruff>=0.17.6", "pyright>=1.1.414"]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+    "pyright>=1.1.414",
+    "pytest-cov>=7.1.0",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/native_dlm"]
@@ -56,4 +61,13 @@ include = ["src", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers"
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--cov=native_dlm",
+    "--cov-report=term-missing",
+    "--cov-report=xml:coverage.xml",
+]
+
+[tool.coverage.report]
+fail_under = 80

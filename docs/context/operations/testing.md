@@ -3,8 +3,16 @@
 All commands run from the repository root and need no inference credentials.
 `uv run` resolves the project automatically; do not run a separate sync first.
 Development targets Python 3.15 while retaining Python 3.13+ support.
-CI tests 3.13, 3.14 and 3.15; the stable `Python checks` job requires all three
-to pass.
+For changes affecting Python, CI tests 3.13, 3.14 and 3.15; the stable
+`Python checks` job requires all three to pass. Other changes skip the matrix
+and complete that required status successfully. See the
+[workflow path rules](python-publishing.md#what-runs).
+
+The SDK suite prints per-module coverage and missing lines, writes
+`python/coverage.xml`, and fails when total SDK coverage is below 80%.
+CI uploads the XML as `python-coverage-<version>` for each matrix job, including
+failed test runs when a report is available. Reports are retained for 14 days.
+Coverage measures `native_dlm`, not tests or release tooling.
 
 | Command | Scope |
 |---|---|

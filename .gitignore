@@ -6,6 +6,7 @@ __pycache__/
 dist/
 *.egg-info/
 .coverage
+coverage.xml
 htmlcov/
 # Keep index-specific library development resolutions local.
 uv.lock

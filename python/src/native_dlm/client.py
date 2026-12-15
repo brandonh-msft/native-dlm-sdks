@@ -5,7 +5,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Self
 
 import httpx
-from pydantic import TypeAdapter, ValidationError
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from native_dlm.errors import APIError, AuthenticationError, InvalidResponseError, TransportError
 from native_dlm.models import (
@@ -44,6 +44,27 @@ def _validate_input[T](validate: Callable[[], T], field: str) -> T:
 
 def _is_bearer_token(token: object) -> bool:
     return isinstance(token, str) and bool(token) and all(33 <= ord(char) <= 126 for char in token)
+
+
+def _json_equal(
+    left: JsonValue | Mapping[str, JsonValue], right: JsonValue | Mapping[str, JsonValue]
+) -> bool:
+    # Python's bool subclasses int (True == 1), but JSON booleans are not numbers.
+    if isinstance(left, bool) or isinstance(right, bool):
+        return left is right
+    if isinstance(left, Mapping):
+        return (
+            isinstance(right, Mapping)
+            and left.keys() == right.keys()
+            and all(_json_equal(value, right[key]) for key, value in left.items())
+        )
+    if isinstance(left, list):
+        return (
+            isinstance(right, list)
+            and len(left) == len(right)
+            and all(_json_equal(a, b) for a, b in zip(left, right, strict=True))
+        )
+    return left == right
 
 
 class Decider:
@@ -106,7 +127,7 @@ class Decider:
         except ModuleNotFoundError as error:
             if error.name not in {"azure", "azure.core", "azure.identity"}:
                 raise
-            raise ImportError("Foundry support requires native-dlm-python[azure]") from None
+            raise ImportError("Foundry support requires native-dlm[azure]") from None
 
         provider = get_bearer_token_provider(
             credential, "https://cognitiveservices.azure.com/.default"
@@ -204,7 +225,7 @@ class Decider:
         legend = {str(index): level for index, level in enumerate(levels)}
         if (
             not 0 <= result.answer.score <= len(levels) - 1
-            or result.answer.legend != legend
+            or not _json_equal(result.answer.legend, legend)
             or set(result.answer.probabilities) != set(legend)
         ):
             raise InvalidResponseError("Score or rubric does not match the requested criteria")

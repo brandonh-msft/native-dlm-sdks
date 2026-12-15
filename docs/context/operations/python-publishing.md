@@ -9,10 +9,30 @@ Only the Python SDK is implemented.
 
 `python-ci.yml`, named **Python CI**, runs on every PR targeting `main` and every
 push to `main`. It also supports merge queues. Its stable job name is
-**Python checks**. This aggregate job requires all Python 3.13, 3.14 and 3.15
-matrix jobs to pass. Each runs Ruff lint/format, strict Pyright, offline tests
-with the Azure extra, release-helper tests, and a package build.
-There are no path filters, paid inference calls, credentials or PR publishing.
+**Python checks**. A small change-detection job reads the complete Git diff.
+Only relevant changes start the Python 3.13, 3.14 and 3.15 matrix. Each runs
+Ruff lint/format, strict Pyright, offline tests with the Azure extra,
+release-helper tests, and a package build.
+
+| Changed path | Python checks and release eligibility |
+|---|---|
+| `python/**` | Required: SDK, tests, package metadata, lockfile, Python version, license and packaged README |
+| `.github/workflows/python-ci.yml`, `.github/workflows/python-publish.yml` | Required: Python validation and publishing behavior |
+| `.github/scripts/python_changes.py`, `python_release.py`, their `test_python_*.py` files, `ruff.toml`, `pyrightconfig.json` | Required: Python change detection and release tooling |
+| Root `.editorconfig`, `.gitignore`, `LICENSE` | Required: shared formatting, build inventory and licensing inputs |
+| Root `README.md`, `docs/**`, other SDKs and unrelated workflows | Skipped unless the same change also touches a relevant path |
+
+`python/README.md` is deliberately included: it becomes the package description.
+PRs compare the merge base with the PR head, main pushes compare the complete
+before/after range, and merge groups compare their base and head. Deletions and
+both sides of renames count. NUL-delimited paths avoid newline ambiguity;
+the local Git diff has no GitHub path-filter or changed-file API truncation limit.
+
+The workflow itself has no `paths` filter: skipping a required workflow can leave
+PR checks pending. Instead, the stable aggregate job succeeds after a verified
+no-op or after all required matrix jobs pass. Change-detection failures, missing
+outputs, canceled jobs and failed Python checks cannot produce a passing gate.
+There are no paid inference calls, credentials or PR publishing.
 The checkout and uv caches do not persist credentials or PR-supplied caches.
 
 `python-publish.yml` runs after that workflow completes. It accepts only
@@ -20,6 +40,10 @@ successful CI originally triggered by a push to `main` in this repository.
 It checks the triggering run again through GitHub's API and checks out its
 exact tested SHA, not the latest main tip. Helpers come from the trusted
 publishing-workflow revision; no downloaded CI artifact is executed.
+Before installing build tooling or assigning a version, it reads the required
+check's eligibility step from the exact successful CI run attempt and source SHA.
+Unrelated pushes skip every build, tag, upload and GitHub Release job.
+Older CI runs without the eligibility step retain their original release policy.
 
 Publishing runs only when the repository variable `PYPI_PUBLISH_ENABLED`
 equals the lowercase string `true`. The Project configured this variable and
@@ -138,8 +162,9 @@ version-bump CI loop.
 The entire release workflow is serialized using GitHub's `queue: max`.
 GitHub retains up to 100 pending runs; overflow runs must be rerun. Queue
 order is not source order. Before a new version is assigned, the helper
-requires earlier main push CI to finish and earlier successful pushes to
-have complete releases. A newer source cannot release behind the last tag.
+requires earlier main push CI to finish and earlier successful Python-relevant
+pushes to have complete releases. Successful no-op CI does not need a release and
+does not block a later Python change. A newer source cannot release behind the last tag.
 If CI finishes out of order, the newer release **fails safely**: rerun it after
 the earlier release finishes. Failed earlier CI does not publish; if that
 old CI later succeeds after a newer version was published, it cannot become

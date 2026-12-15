@@ -1,13 +1,53 @@
+import builtins
 import json
 import threading
 import traceback
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import ModuleType
+from typing import TYPE_CHECKING, cast
 
 import httpx
 import pytest
 
 from native_dlm import APIError, Decider, InvalidResponseError, TransportError
+
+if TYPE_CHECKING:
+    from azure.core.credentials import TokenCredential
+
+
+@pytest.mark.parametrize(
+    "missing_module", ["azure", "azure.core", "azure.identity", "cryptography"]
+)
+def test_missing_azure_dependency_guidance(
+    monkeypatch: pytest.MonkeyPatch, missing_module: str
+) -> None:
+    original_import = builtins.__import__
+    missing = ModuleNotFoundError("missing dependency", name=missing_module)
+
+    def import_module(
+        name: str,
+        global_namespace: Mapping[str, object] | None = None,
+        local_namespace: Mapping[str, object] | None = None,
+        fromlist: Sequence[str] = (),
+        level: int = 0,
+    ) -> ModuleType:
+        if name.startswith("azure"):
+            raise missing
+        return original_import(name, global_namespace, local_namespace, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", import_module)
+    with Decider("https://example.test", "model", api_key="test-key"):
+        pass
+
+    credential = cast("TokenCredential", object())
+    with pytest.raises(ImportError) as caught:
+        Decider("https://example.test", "model", credential=credential)
+    if missing_module == "cryptography":
+        assert caught.value is missing
+    else:
+        assert str(caught.value) == "Foundry support requires native-dlm[azure]"
+        assert caught.value.__suppress_context__
 
 
 @pytest.fixture

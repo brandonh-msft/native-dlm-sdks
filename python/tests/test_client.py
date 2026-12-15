@@ -351,6 +351,55 @@ def test_invalid_score_response(field: str, value: object) -> None:
         d.score("Urgency?", ["Can wait", "This week", "Today"], state="")
 
 
+@pytest.mark.parametrize(
+    ("requested", "returned"),
+    [
+        ({"value": 1}, {"value": True}),
+        ({"value": True}, {"value": 1}),
+        ({"value": 0}, {"value": False}),
+        ({"value": False}, {"value": 0}),
+        ([{"value": [1]}], [{"value": [True]}]),
+        (["low", "high"], ["high", "low"]),
+        ({"value": [1]}, {"value": [1, 2]}),
+        ({"first": 1}, {"second": 1}),
+        ({"value": 1}, [1]),
+        ([1], {"value": 1}),
+    ],
+)
+def test_score_rejects_mismatched_json_rubric(requested: "State", returned: "State") -> None:
+    answer: dict[str, object] = {
+        "type": "score",
+        "score": 0,
+        "confidence": 1,
+        "legend": {"0": returned},
+        "probabilities": {"0": 1},
+    }
+    with make_decider(answer) as d, pytest.raises(InvalidResponseError, match="rubric"):
+        d.score_result("Rate", [requested], state="")
+
+
+@pytest.mark.parametrize(
+    ("requested", "returned"),
+    [
+        (
+            {"first": True, "second": [1, None, {"low": False, "high": "yes"}]},
+            {"second": [1.0, None, {"high": "yes", "low": False}], "first": True},
+        ),
+        ([], []),
+    ],
+)
+def test_score_accepts_equivalent_json_rubric(requested: "State", returned: "State") -> None:
+    answer: dict[str, object] = {
+        "type": "score",
+        "score": 0,
+        "confidence": 1,
+        "legend": {"0": returned},
+        "probabilities": {"0": 1},
+    }
+    with make_decider(answer) as d:
+        assert d.score_result("Rate", [requested], state="").answer.score == 0
+
+
 @pytest.mark.parametrize("count", [1, 255])
 def test_choice_cardinality_boundaries(count: int) -> None:
     labels = [str(index) for index in range(count)]
