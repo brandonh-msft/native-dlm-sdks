@@ -6,6 +6,8 @@ Choice criteria are a mapping (1-255 entries); score criteria are ordered
 (1-10 levels). Responses require model, named answers, and usage.
 Noul answers contain a 0-1 probability. Choice/score answers include confidence
 and probability maps; scores also include a rubric legend.
+The documented choice answer is a criterion with the highest probability; ties
+remain valid. Last checked 2026-12-15.
 
 Pydantic's [PEP 695 support tracking](https://github.com/pydantic/pydantic/issues/9782)
 targets v2.11; the library's lower bound is 2.11 because its typed result model

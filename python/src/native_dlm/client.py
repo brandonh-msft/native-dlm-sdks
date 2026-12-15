@@ -32,6 +32,20 @@ if TYPE_CHECKING:
 type ChoiceOption = ChoiceLike | Mapping[str, str]
 
 
+def _validate_input[T](validate: Callable[[], T], field: str) -> T:
+    try:
+        return validate()
+    except ValidationError:
+        pass
+    raise ValueError(
+        f"Invalid {field}: Input should meet the required type and bounds, with finite numbers"
+    )
+
+
+def _is_bearer_token(token: object) -> bool:
+    return isinstance(token, str) and bool(token) and all(33 <= ord(char) <= 126 for char in token)
+
+
 class Decider:
     """Synchronous inline decisions using a System One server base URL."""
 
@@ -61,8 +75,8 @@ class Decider:
             )
         if (api_key is None) == (credential is None):
             raise ValueError("provide exactly one of api_key or credential")
-        if api_key is not None and (not api_key.strip() or "\r" in api_key or "\n" in api_key):
-            raise ValueError("api_key must be a non-empty bearer token without line breaks")
+        if api_key is not None and not _is_bearer_token(api_key):
+            raise ValueError("api_key must contain only printable non-space ASCII characters")
         if credential is not None and endpoint.scheme != "https":
             raise ValueError("Azure credentials require an HTTPS base URL")
         if not model.strip():
@@ -139,12 +153,19 @@ class Decider:
                 raise ValueError("choice keys must be unique")
             options[described.key] = choice
             criteria[described.key] = described.description
-        question = ChoiceQuestion(instructions=prompt, criteria=criteria)
+        question = _validate_input(
+            lambda: ChoiceQuestion(instructions=prompt, criteria=criteria),
+            "instructions or choice criteria (1-255 choices)",
+        )
         result = self._evaluate(question, ChoiceAnswer, state)
         if result.answer.choice not in criteria or set(result.answer.probabilities) != set(
             criteria
         ):
             raise InvalidResponseError("Choice labels do not match the requested criteria")
+        if result.answer.probabilities[result.answer.choice] < max(
+            result.answer.probabilities.values()
+        ):
+            raise InvalidResponseError("Selected choice does not have the highest probability")
         return ChoiceResult(
             choice=options[result.answer.choice],
             answer=result.answer,
@@ -154,12 +175,15 @@ class Decider:
 
     def decide(self, prompt: str, *, state: State, threshold: float = 0.5) -> bool:
         """Return whether the probability of yes is at least threshold."""
-        cutoff = TypeAdapter(Probability).validate_python(threshold, strict=True)
+        cutoff = _validate_input(
+            lambda: TypeAdapter(Probability).validate_python(threshold, strict=True), "threshold"
+        )
         return self.decide_result(prompt, state=state).answer.noul >= cutoff
 
     def decide_result(self, prompt: str, *, state: State) -> Evaluation[NoulAnswer]:
         """Return the raw yes/true probability and response metadata."""
-        return self._evaluate(NoulQuestion(instructions=prompt), NoulAnswer, state)
+        question = _validate_input(lambda: NoulQuestion(instructions=prompt), "instructions")
+        return self._evaluate(question, NoulAnswer, state)
 
     def score(self, prompt: str, criteria: Sequence[State], *, state: State) -> float:
         """Return the expected score on the provided zero-indexed rubric."""
@@ -172,7 +196,10 @@ class Decider:
         if isinstance(criteria, str):
             raise ValueError("criteria must be an ordered sequence of levels, not a string")
         levels = list(criteria)
-        question = ScoreQuestion(instructions=prompt, criteria=levels)
+        question = _validate_input(
+            lambda: ScoreQuestion(instructions=prompt, criteria=levels),
+            "instructions or score criteria (1-10 levels)",
+        )
         result = self._evaluate(question, ScoreAnswer, state)
         legend = {str(index): level for index, level in enumerate(levels)}
         if (
@@ -186,15 +213,25 @@ class Decider:
     @staticmethod
     def _describe_choice(choice: object) -> Choice:
         if isinstance(choice, Mapping):
-            return Choice.model_validate(choice)
+            return _validate_input(
+                lambda: Choice.model_validate(choice), "choice key or description"
+            )
         if isinstance(choice, ChoiceLike):
-            return Choice(key=choice.key, description=choice.description)
+            return _validate_input(
+                lambda: Choice(key=choice.key, description=choice.description),
+                "choice key or description",
+            )
         raise ValueError("each choice must provide a key and description")
 
     def _evaluate[T: NoulAnswer | ChoiceAnswer | ScoreAnswer](
         self, question: Question, answer_type: type[T], state: State
     ) -> Evaluation[T]:
-        request = SystemOneRequest(model=self._model, state=state, questions={"decision": question})
+        request = _validate_input(
+            lambda: SystemOneRequest(
+                model=self._model, state=state, questions={"decision": question}
+            ),
+            "state",
+        )
         # Reject nested nonfinite JSON values before Pydantic can serialize them as null.
         body = json.dumps(request.model_dump(mode="python"), allow_nan=False)
         if self._client.is_closed:
@@ -219,10 +256,6 @@ class Decider:
 
     @staticmethod
     def _bearer_header(token: object) -> str:
-        if (
-            not isinstance(token, str)
-            or not token
-            or any(ord(char) < 33 or ord(char) > 126 for char in token)
-        ):
+        if not isinstance(token, str) or not _is_bearer_token(token):
             raise AuthenticationError("Credential returned an invalid bearer token")
         return f"Bearer {token}"

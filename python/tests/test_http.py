@@ -1,5 +1,6 @@
 import json
 import threading
+import traceback
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -188,6 +189,13 @@ def test_nested_nonfinite_state_never_sends() -> None:
 def test_reject_empty_configuration(api_key: str, model: str) -> None:
     with pytest.raises(ValueError, match="api_key|model"):
         Decider("https://example.test", model, api_key=api_key)
+
+
+@pytest.mark.parametrize("api_key", ["secret key", "secret\tkey", "secret\x00key", "secret\u00e9"])
+def test_invalid_api_key_is_rejected_without_leaking_it(api_key: str) -> None:
+    with pytest.raises(ValueError, match="api_key") as caught:
+        Decider("https://example.test", "model", api_key=api_key)
+    assert "secret" not in "".join(traceback.format_exception(caught.value))
 
 
 def test_preserve_encoded_gateway_path() -> None:

@@ -15,6 +15,7 @@ belongs to this library, not a separate component.
 synchronous POST with a single named question (`decision`), bearer auth, model,
 and explicit state. Result methods validate model/usage and the appropriate
 answer, then match choice keys or score rubric to the caller's request.
+The selected choice must have a highest reported probability; ties are valid.
 Choices require key/description objects and send criteria mapping each key to
 its description. Selection returns the exact original object with generic type
 preserved; `ChoiceResult[T]` retains it alongside raw wire metadata.
@@ -32,6 +33,8 @@ Optional Azure Identity supplies a cached/renewing bearer provider for the
 verified Cognitive Services scope. Each call obtains a current token before
 HTTP. Credential acquisition errors are sanitized; credentials stay caller-owned.
 `Decider(url, model, api_key=...)` uses TypeSafe's static bearer key.
+API keys and Azure tokens must contain only printable non-space ASCII characters.
+Client request validation errors omit rejected values and exception chains.
 Both backends share one constructor; no lowercase alias or provider factory is public.
 
 Server base paths retain their raw URL encoding when appending `/v1/systemone`.

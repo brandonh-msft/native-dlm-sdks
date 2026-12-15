@@ -182,6 +182,7 @@ with Decider("https://api.typesafe.ai", "jev-latest", api_key="your-api-key") as
 Choice results are `ChoiceResult[T]`: `.choice` is the original selected
 object, while `.answer.choice` is the raw System One key. `.answer` retains
 the provider's confidence/probabilities; `.model` and `.usage` retain metadata.
+The selected choice must have a highest probability; ties are accepted.
 Noul/score results remain `Evaluation[NoulAnswer]` and `Evaluation[ScoreAnswer]`.
 Noul exposes the raw probability as `.answer.noul`.
 Choice and score retain confidence/probabilities; score also retains its legend.
@@ -195,6 +196,7 @@ Unknown future response fields are ignored; known fields are strictly validated.
 preserving any gateway base path. Use HTTPS in production.
 Embedded credentials, URL query strings, and fragments are rejected.
 For the API-key constructor, authentication uses `Authorization: Bearer <api_key>`.
+API keys must contain only printable non-space ASCII characters.
 `timeout=30.0` configures HTTPX's finite per-operation network timeout in seconds;
 this is not a total wall-clock deadline.
 
@@ -223,8 +225,10 @@ except DecisionError:
 ```
 
 Invalid caller inputs raise `ValueError` (including Pydantic's `ValidationError`);
-use after close raises `RuntimeError`. `InvalidResponseError` covers missing or
-wrong answer types, metadata, invalid ranges, or mismatched choices/rubrics.
+request validation errors from `Decider` omit rejected values and exception chains.
+Use after close raises `RuntimeError`. `InvalidResponseError` covers missing or
+wrong answer types, metadata, invalid ranges, mismatched choices/rubrics, or a
+selected choice that does not have a highest probability.
 Error messages omit provider response bodies and transport details. The library
 does not configure logging or emit prompts, state, keys, or tokens. Configure your own
 HTTP logging carefully.

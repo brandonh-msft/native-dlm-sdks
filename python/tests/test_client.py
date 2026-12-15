@@ -1,11 +1,15 @@
 import json
+import traceback
 from dataclasses import dataclass
-from typing import assert_type
+from typing import TYPE_CHECKING, assert_type, cast
 
 import httpx
 import pytest
 
 from native_dlm import Choice, ChoiceResult, Decider, InvalidResponseError
+
+if TYPE_CHECKING:
+    from native_dlm.models import State
 
 
 def response(answer: dict[str, object]) -> dict[str, object]:
@@ -184,6 +188,47 @@ def test_invalid_threshold_never_sends(threshold: float) -> None:
         d.decide("Billing?", state="", threshold=threshold)
 
 
+@pytest.mark.parametrize("input_kind", ["state", "prompt", "choice", "rubric", "threshold"])
+def test_invalid_request_hides_rejected_values(input_kind: str) -> None:
+    marker = "sensitive-private-input"
+
+    def handle(_: httpx.Request) -> httpx.Response:
+        pytest.fail("invalid inputs must not issue a request")
+
+    with Decider(
+        "https://example.test",
+        "jev-latest",
+        api_key="test-key",
+        transport=httpx.MockTransport(handle),
+    ) as d:
+
+        def send_invalid_request() -> None:
+            if input_kind == "state":
+                d.decide("Billing?", state=cast("State", {marker: object()}))
+            elif input_kind == "prompt":
+                d.decide(cast("str", {marker: object()}), state="")
+            elif input_kind == "choice":
+                d.choose(
+                    "Pick",
+                    [cast("dict[str, str]", {"key": "x", "description": {marker: object()}})],
+                    state="",
+                )
+            elif input_kind == "rubric":
+                d.score("Rate", [cast("State", {marker: object()})], state="")
+            else:
+                d.decide("Billing?", state="", threshold=cast("float", marker))
+
+        with pytest.raises(ValueError, match="Invalid") as caught:
+            send_invalid_request()
+    assert marker not in "".join(traceback.format_exception(caught.value))
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+    assert any(
+        word in str(caught.value).lower()
+        for word in (input_kind, "instructions", "criteria", "description")
+    )
+
+
 @pytest.mark.parametrize(
     "choices",
     [
@@ -269,6 +314,21 @@ def test_invalid_choice_response(field: str, value: object) -> None:
         answer[field] = value
     with make_decider(answer) as d, pytest.raises(InvalidResponseError):
         d.choose("Tone?", tone_choices(), state="")
+
+
+def test_choice_must_have_highest_probability() -> None:
+    answer = choice_answer()
+    answer["probabilities"] = {"angry": 0.8, "calm": 0.15, "excited": 0.05}
+    with make_decider(answer) as d, pytest.raises(InvalidResponseError):
+        d.choose("Tone?", tone_choices(), state="")
+
+
+def test_choice_tied_for_highest_preserves_original_object() -> None:
+    answer = choice_answer()
+    answer["probabilities"] = {"angry": 0.45, "calm": 0.45, "excited": 0.1}
+    choices = tone_choices()
+    with make_decider(answer) as d:
+        assert d.choose_result("Tone?", choices, state="").choice is choices[1]
 
 
 @pytest.mark.parametrize(
