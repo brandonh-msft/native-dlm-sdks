@@ -176,6 +176,7 @@ main or the version ledger.
 | Same source already tagged | Reuse its version and original artifact; never allocate another patch |
 | Tag API response lost | Rerun; discover the existing immutable tag before allocating |
 | Some files uploaded | Verify existing filename/SHA-256 pairs, upload missing files, then verify completeness |
+| Upload succeeded but PyPI metadata is delayed | Poll read-only metadata for up to 120 seconds; fail if both matching files are still not visible |
 | Existing filename has different bytes | Stop; `skip-existing` cannot hide the conflict |
 | Manual/unrecorded PyPI version | Stop and reconcile the version ledger; never guess or overwrite |
 | Artifact expired or unavailable | Stop; restore the exact retained bytes from a verified backup, not a rebuilt substitute |
@@ -190,6 +191,20 @@ release to make a retry work. Keep a verified artifact backup for releases
 that might need recovery after GitHub retention expires. A tag is a reserved
 version record, **not proof of a completed PyPI upload**; the final verification
 step confirms both distribution hashes.
+
+After upload, the helper checks PyPI metadata immediately, then every 5 seconds
+within a 120-second deadline. It waits only when the version returns 404 or
+the visible files are a matching subset of the recorded wheel and source
+distribution. Each request retains its 30-second network timeout; an in-flight
+request can finish after the polling deadline. The helper does not start
+another request at or after that deadline.
+
+Unexpected filenames, different hashes, malformed metadata, authentication
+errors and other service/network errors fail immediately. Polling never
+reuploads files or changes tags, versions or artifacts. If the deadline expires,
+inspect PyPI against the immutable release record before rerunning the original
+failed jobs. Pre-upload checks, release ordering and GitHub Release checks
+remain single reads.
 
 ## GitHub Releases
 

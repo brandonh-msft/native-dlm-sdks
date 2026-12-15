@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -178,6 +179,24 @@ def remote_files(receipt: dict[str, Any], complete: bool = False) -> bool:
         not complete or done, "PyPI release is incomplete; rerun the original release workflow."
     )
     return done
+
+
+def wait_for_pypi(receipt: dict[str, Any]) -> None:
+    """Wait for uploaded files to become visible without retrying conflicts or uploads."""
+    deadline = time.monotonic() + 120
+    while True:
+        if remote_files(receipt):
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        print("PyPI metadata is incomplete; checking again in up to 5 seconds.", flush=True)
+        time.sleep(min(5, remaining))
+        if time.monotonic() >= deadline:
+            break
+    raise ReleaseError(
+        "PyPI release is incomplete after waiting 120 seconds; rerun the original release workflow."
+    )
 
 
 def github_release(repo: str, receipt: dict[str, Any]) -> None:
@@ -444,7 +463,10 @@ def main() -> None:
     require(command in {"verify", "complete", "github-release"}, "Unknown release command.")
     ledger = records(repo)
     require(receipt in ledger, "Artifact has no matching immutable release tag.")
-    remote_files(receipt, complete=command != "verify")
+    if command == "complete":
+        wait_for_pypi(receipt)
+        return
+    remote_files(receipt, complete=command == "github-release")
     if command == "github-release":
         github_release(repo, receipt)
 

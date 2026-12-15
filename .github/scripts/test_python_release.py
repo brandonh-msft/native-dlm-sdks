@@ -343,6 +343,136 @@ class ReleaseTests(unittest.TestCase):
         pypi.return_value = metadata(record)
         assert release.remote_files(record, complete=True)
 
+    @patch("time.sleep")
+    @patch("time.monotonic", side_effect=[0, 0, 5, 5, 10, 10, 15])
+    @patch.object(release, "pypi")
+    def test_post_upload_waits_for_missing_and_partial_metadata(
+        self, pypi: MagicMock, monotonic: MagicMock, sleep: MagicMock
+    ) -> None:
+        record = receipt()
+        pypi.side_effect = [
+            None,
+            metadata(record, []),
+            metadata(record, [next(iter(record["files"]))]),
+            metadata(record),
+        ]
+        release.wait_for_pypi(record)
+        assert pypi.call_count == 4
+        assert [call.args for call in sleep.call_args_list] == [(5,), (5,), (5,)]
+        monotonic.assert_called()
+
+    @patch("time.sleep")
+    @patch("time.monotonic")
+    @patch.object(release, "pypi")
+    def test_post_upload_incomplete_metadata_stops_at_deadline(
+        self, pypi: MagicMock, monotonic: MagicMock, sleep: MagicMock
+    ) -> None:
+        record = receipt()
+        for missing in [
+            None,
+            metadata(record, []),
+            metadata(record, [next(iter(record["files"]))]),
+        ]:
+            for times, delays in [([0, 118, 120], [2]), ([0, 121], [])]:
+                with self.subTest(missing=missing, times=times):
+                    pypi.reset_mock()
+                    pypi.return_value = missing
+                    sleep.reset_mock()
+                    monotonic.side_effect = times
+                    with pytest.raises(release.ReleaseError, match="incomplete.*120 seconds"):
+                        release.wait_for_pypi(record)
+                    pypi.assert_called_once_with(record["version"])
+                    assert [call.args for call in sleep.call_args_list] == [
+                        (delay,) for delay in delays
+                    ]
+
+    @patch("time.sleep")
+    @patch("time.monotonic", return_value=0)
+    @patch.object(release, "pypi")
+    def test_post_upload_checks_visible_files_without_sleeping(
+        self, pypi: MagicMock, monotonic: MagicMock, sleep: MagicMock
+    ) -> None:
+        record = receipt()
+        pypi.return_value = metadata(record)
+        release.wait_for_pypi(record)
+        pypi.assert_called_once_with(record["version"])
+        sleep.assert_not_called()
+        monotonic.assert_called_once()
+
+    @patch("time.sleep")
+    @patch("time.monotonic", return_value=0)
+    @patch.object(release, "pypi")
+    def test_post_upload_conflicts_fail_without_retry(
+        self, pypi: MagicMock, monotonic: MagicMock, sleep: MagicMock
+    ) -> None:
+        record = receipt()
+        for uploaded in [
+            {"urls": [{"filename": next(iter(record["files"])), "digests": {"sha256": "0" * 64}}]},
+            {"urls": [{"filename": "unexpected.whl", "digests": {"sha256": "0" * 64}}]},
+        ]:
+            for delayed in [False, True]:
+                with self.subTest(uploaded=uploaded, delayed=delayed):
+                    pypi.reset_mock()
+                    sleep.reset_mock()
+                    pypi.side_effect = [None, uploaded] if delayed else [uploaded]
+                    with pytest.raises(release.ReleaseError, match="conflicting"):
+                        release.wait_for_pypi(record)
+                    assert pypi.call_count == (2 if delayed else 1)
+                    assert [call.args for call in sleep.call_args_list] == (
+                        [(5,)] if delayed else []
+                    )
+        monotonic.assert_called()
+
+    @patch("time.sleep")
+    @patch("time.monotonic", return_value=0)
+    @patch.object(release, "pypi")
+    def test_post_upload_service_errors_and_malformed_metadata_are_not_retried(
+        self, pypi: MagicMock, monotonic: MagicMock, sleep: MagicMock
+    ) -> None:
+        for failure in [
+            release.ReleaseError("Release metadata API failed."),
+            OSError("Connection unavailable"),
+            json.JSONDecodeError("Invalid metadata", "", 0),
+        ]:
+            with self.subTest(failure=type(failure)):
+                pypi.reset_mock()
+                pypi.side_effect = failure
+                with pytest.raises(type(failure)):
+                    release.wait_for_pypi(receipt())
+                pypi.assert_called_once()
+                sleep.assert_not_called()
+        monotonic.assert_called()
+
+    @patch.object(release, "wait_for_pypi")
+    @patch.object(release, "context", return_value=(REPO, run()))
+    def test_post_upload_poll_requires_matching_artifact_and_immutable_tag(
+        self, context: MagicMock, wait: MagicMock
+    ) -> None:
+        record = receipt()
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            for name in record["files"]:
+                (directory / name).write_bytes(b"wheel" if name.endswith(".whl") else b"sdist")
+            (directory / "release.json").write_text(json.dumps(record))
+            with (
+                patch.object(release, "records", return_value=[record]) as records,
+                patch.object(release, "pypi", return_value=metadata(record)),
+                patch("sys.argv", ["python_release.py", "complete", str(directory)]),
+            ):
+                release.main()
+                wait.assert_called_once_with(record)
+                wait.reset_mock()
+                records.return_value = []
+                with pytest.raises(release.ReleaseError, match="matching immutable"):
+                    release.main()
+                wait.assert_not_called()
+                records.return_value = [record]
+                (directory / next(iter(record["files"]))).write_bytes(b"changed")
+                with pytest.raises(release.ReleaseError, match="Artifact bytes"):
+                    release.main()
+                wait.assert_not_called()
+        context.assert_called()
+
     @patch.object(release, "pypi")
     def test_existing_different_hash_or_unexpected_file_is_never_skipped(
         self, pypi: MagicMock
