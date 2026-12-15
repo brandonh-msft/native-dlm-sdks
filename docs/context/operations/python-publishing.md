@@ -1,0 +1,185 @@
+# Python CI and PyPI publishing
+
+The GitHub repository is
+[`brandonh-msft/native-dlm-sdks`](https://github.com/brandonh-msft/native-dlm-sdks).
+The PyPI distribution is `native-dlm`; Python imports use `native_dlm`.
+Only the Python SDK is implemented.
+
+## What runs
+
+`python-ci.yml`, named **Python CI**, runs on every PR targeting `main` and every
+push to `main`. It also supports merge queues. Its stable job name is
+**Python checks**. It runs Ruff lint/format, strict Pyright, offline tests with
+the Azure extra, release-helper tests, and a package build on Python 3.13.
+There are no path filters, paid inference calls, credentials or PR publishing.
+The checkout and uv caches do not persist credentials or PR-supplied caches.
+
+`python-publish.yml` runs after that workflow completes. It accepts only
+successful CI originally triggered by a push to `main` in this repository.
+It checks the triggering run again through GitHub's API and checks out its
+exact tested SHA, not the latest main tip. Helpers come from the trusted
+publishing-workflow revision; no downloaded CI artifact is executed.
+
+Publishing runs only when the repository variable `PYPI_PUBLISH_ENABLED`
+equals the lowercase string `true`. The Project configured this variable and
+the `pypi` environment; both were independently read back. The environment
+allows deployment from `main` only. No workflow has been delivered by this
+worktree, and main branch protection and tag rules are still missing.
+
+## PyPI Trusted Publisher properties
+
+In [PyPI account publishing](https://pypi.org/manage/account/publishing/), use:
+
+| Form property | Value |
+|---|---|
+| PyPI project name | `native-dlm` |
+| GitHub owner | `brandonh-msft` |
+| Repository name | `native-dlm-sdks` |
+| Workflow filename | `python-publish.yml` |
+| Environment name | `pypi` |
+
+Use the filename, not `.github/workflows/python-publish.yml` or the workflow's
+display name. If the repository, workflow filename or environment changes,
+update the publisher before publishing.
+
+The owner has confirmed creating the Trusted Publisher. This implementation
+has not independently verified the private PyPI account configuration.
+A pending publisher **does not reserve the package name**. It creates the
+project only on first successful publication; someone else claiming the name
+first invalidates it. Do not configure a different PyPI project name from
+the distribution metadata.
+
+No PyPI API token, username/password secret or Microsoft account is needed.
+The publishing job uses GitHub OpenID Connect (OIDC) to obtain short-lived
+PyPI credentials. Only that job has `id-token: write`; build jobs cannot
+publish, and only the tag-reservation job has `contents: write`.
+
+## Configure GitHub before enabling
+
+1. Create the **pypi** environment in repository Settings > Environments.
+   Allow deployment only from the default branch `main`. A `workflow_run`
+   deployment uses the default-branch workflow ref, even though the package
+   source is pinned to the triggering SHA. Require an owner reviewer for the
+   first release if the repository plan supports it; disable self-review.
+   Keep reviewers if every release should need approval; remove them only
+   when unattended publishing is wanted.
+2. Protect **main** with a ruleset or branch-protection rule. Require pull
+   requests and the **Python checks** status check from **GitHub Actions**.
+   Enable up-to-date checks or a merge queue. Run CI once if GitHub has not
+   discovered the check name yet. Do not add the publishing job as a PR check:
+   it is deliberately skipped for PRs. YAML alone cannot enforce merge rules.
+3. Protect tags matching **python-v*** against updates and deletion, with no
+   unrestricted bypass. Allow the release workflow to create new matching
+   tags. Do not impose a tag-creation rule that blocks its `GITHUB_TOKEN`;
+   resolve that policy explicitly rather than adding a broad bypass or PAT.
+   The workflow never changes main, force-pushes, deletes tags or writes releases.
+4. Review the package metadata below and ensure the Trusted Publisher matches.
+   Then create repository Actions variable **PYPI_PUBLISH_ENABLED=true**.
+   Enable only after all prerequisites are reviewed. The variable is already
+   enabled, but these local files do not create branch/tag protection or deliver
+   the workflows to main. Live publication remains unverified.
+
+## Version and retry rules
+
+The source manifest stays at baseline **0.1.0**. The first release becomes
+**0.1.1** with annotated tag **python-v0.1.1**. Later releases increment the patch
+by one from the last recorded release. The build workspace alone gets the
+assigned version. The workflow reruns lint, format, typing and tests after
+that change, then validates the wheel and source archive with Twine.
+Changing the baseline or major/minor release line needs an explicit update
+to the release helper and baseline guard; do not silently edit it on main.
+
+The annotated tag points to the **exact CI-tested source commit**. Its JSON
+message records distribution hashes and the artifact's workflow run/name.
+Artifacts are uploaded before reserving the tag and retained for 90 days.
+No generated source commit or extra main push is needed, so there is no
+version-bump CI loop.
+
+The entire release workflow is serialized using GitHub's `queue: max`.
+GitHub retains up to 100 pending runs; overflow runs must be rerun. Queue
+order is not source order. Before a new version is assigned, the helper
+requires earlier main push CI to finish and earlier successful pushes to
+have complete releases. A newer source cannot release behind the last tag.
+If CI finishes out of order, the newer release **fails safely**: rerun it after
+the earlier release finishes. Failed earlier CI does not publish; if that
+old CI later succeeds after a newer version was published, it cannot become
+the newest package. Investigate that out-of-order run rather than rewinding
+main or the version ledger.
+
+| Failure or rerun | Required behavior |
+|---|---|
+| Same source already tagged | Reuse its version and original artifact; never allocate another patch |
+| Tag API response lost | Rerun; discover the existing immutable tag before allocating |
+| Some files uploaded | Verify existing filename/SHA-256 pairs, upload missing files, then verify completeness |
+| Existing filename has different bytes | Stop; `skip-existing` cannot hide the conflict |
+| Manual/unrecorded PyPI version | Stop and reconcile the version ledger; never guess or overwrite |
+| Artifact expired or unavailable | Stop; restore the exact retained bytes from a verified backup, not a rebuilt substitute |
+| Network/OIDC/upload error | Fail visibly; resolve it and rerun the original release, not a new version |
+| Main rewritten or source older than last release | Stop; no tag or package overwrite |
+
+PyPI files are immutable, including deleted filenames. Do not delete a tag or
+release to make a retry work. Keep a verified artifact backup for releases
+that might need recovery after GitHub retention expires. A tag is a reserved
+version record, **not proof of a completed PyPI upload**; the final verification
+step confirms both distribution hashes.
+
+## Package metadata: required vs recommended
+
+| Property | Status and action |
+|---|---|
+| Available, valid project name | Required. `native-dlm` must still be available or owned by the publisher account |
+| Valid version and build backend | Required. Existing `0.1.0`, Hatchling and build-system metadata are present; release versions are assigned as above |
+| Distribution metadata and contents | Required. Build wheel/sdist, pass strict Twine checks, and preserve `native_dlm/py.typed` |
+| Account access and two-factor authentication | Required for the PyPI owner account; configure account security and recovery without sharing codes or secrets |
+| License and permission to distribute | MIT selected by the owner. The owner remains responsible for permission to distribute all included content |
+| License metadata and file | Present: SPDX expression `MIT`, root `LICENSE`, and matching `python/LICENSE` included in release files |
+| Authors/maintainers | Present: `brandonh-msft` for both; no public email address added |
+| Project URLs | Present: homepage, source, issues and Python documentation under `https://github.com/brandonh-msft/native-dlm-sdks` |
+| Description and README | Present; Twine checks rendering. Review Markdown links because local relative links may not work on PyPI |
+| Python compatibility | Existing `requires-python = ">=3.13"`. CI currently checks 3.13, not every future Python version |
+| Classifiers | Optional. Add accurate Python, audience and maturity classifiers only when supported by evidence |
+
+License, author/maintainer and project URL choices are configured.
+TestPyPI is optional and has a separate account/publisher configuration; this
+workflow does not publish there.
+
+## Local proof and limits
+
+Run from the root:
+
+```powershell
+uv run --directory python --extra azure pytest ..\.github\scripts\test_python_release.py -q
+uv run --directory python --extra azure ruff check .
+uv run --directory python --extra azure ruff format --check .
+uv run --directory python --extra azure pyright
+uv run --directory python --extra azure pytest
+uv build --directory python
+```
+
+Offline tests cover release assignment, trust gates, ordering and hash-based
+recovery. They cannot prove the live GitHub environment/tag rules, account
+publisher configuration or OIDC upload. Verify those on the first owner-approved
+main release. Never call a local build a published package.
+
+Local validation passed on the integrated main base:
+126 tests and 17 subtests, source/helper lint and format checks, strict typing,
+renamed wheel import with `py.typed`, and wheel/sdist builds. A real build-only
+version change to 0.1.1 passed all 109 SDK tests and Twine 7.0.0 checks. The
+manifest CLI accepted the real distributions and rejected a deliberately wrong
+digest. The original artifacts and source were not changed by that negative check.
+
+Actionlint 1.7.12 passes the workflow syntax it supports. It does not yet
+recognize GitHub's documented `concurrency.queue: max`; validation ignored only
+that exact diagnostic and checked the property separately against GitHub's
+current concurrency documentation. Live Actions acceptance remains unverified.
+
+The build receipt ignores uv's generated `.gitignore` marker and records only
+the expected wheel/sdist; any other unexpected artifact file stops the release.
+
+## Sources
+
+- [GitHub workflow_run security and event rules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run)
+- [GitHub concurrency and queue limits](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+- [PyPI pending publishers and name availability](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
+- [PyPI OIDC publishing](https://docs.pypi.org/trusted-publishers/using-a-publisher/)
+- [Python package metadata](https://packaging.python.org/en/latest/guides/writing-pyproject-toml/)

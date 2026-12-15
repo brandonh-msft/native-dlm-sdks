@@ -13,7 +13,7 @@ Python is currently the **only implemented SDK**:
 
 Keep future SDKs in their own language directories. Do not put language package
 manifests or SDK source at the root, create speculative SDK scaffolds, or rename
-the Python distribution `native-dlm-python` or import `native_dlm` during layout
+the Python distribution `native-dlm` or import `native_dlm` during layout
 changes. Root README is the overview; `python/README.md` owns Python usage.
 
 ## Setup and checks

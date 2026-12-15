@@ -5,7 +5,7 @@ This repository houses language SDKs.
 
 | SDK | Package / import | Documentation |
 |---|---|---|
-| Python 3.13+ | `native-dlm-python` / `native_dlm` | [Usage and API](python/README.md) |
+| Python 3.13+ | `native-dlm` / `native_dlm` | [Usage and API](python/README.md) |
 
 Choices carry both a key and a description. Each call supplies the state to
 evaluate, and selection returns the original matching choice object rather
@@ -34,9 +34,19 @@ Tests use fixtures and a localhost HTTP server, never credentials or paid
 inference. Build artifacts go to `python/dist/`. The source package and tests
 live under `python/src/` and `python/tests/`.
 
+`Python CI` runs on PRs targeting `main` and pushes to `main`.
+The separate publishing workflow creates a patch-version tag and publishes
+only after successful main-push CI. See the
+[first-time PyPI setup](docs/context/operations/python-publishing.md) for the
+required repository settings, package metadata and retry behavior.
+
 ## Cross-language contract
 
 [AGENTS.md](AGENTS.md) defines mandatory behavioral parity for every implemented
 SDK. New features, fixes, and contract changes must update all supported SDKs,
 their tests, and their docs together. Future SDKs are not supported until they
 implement the current shared contract; language-specific API spellings may differ.
+
+## License
+
+[MIT](LICENSE). Author and maintainer: `brandonh-msft`.

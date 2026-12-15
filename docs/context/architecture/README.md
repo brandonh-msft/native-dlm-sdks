@@ -47,3 +47,8 @@ Tests live in `python/tests/test_client.py` (wire/decision semantics) and
 `python/tests/test_azure.py` covers Foundry routing/auth/refresh and credential ownership offline.
 The `py.typed` marker ships in the wheel. A developer-local `uv.lock` is ignored
 so personal index/mirror configuration does not become this library's policy.
+
+The distribution is `native-dlm`; the import namespace remains `native_dlm`.
+Build/release support is part of this existing Python component, not another SDK.
+See [CI and publishing](../operations/python-publishing.md) for the workflow
+trust boundary, immutable tag records and retry handling.

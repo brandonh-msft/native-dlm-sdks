@@ -32,10 +32,14 @@ Pydantic validates typed boundary models. No service, UI, database, or deploymen
 |---|---|---|---|
 | Inline Python client | [Architecture index](architecture/README.md) | Public API and System One boundary | Verified |
 | Verification | [Testing](operations/testing.md) | Contract and package checks | Verified |
+| Python CI and publishing | [Publishing](operations/python-publishing.md) | PR checks, patch tags, first-time PyPI setup and retries | Local implementation; live publishing unverified |
 
 ## Current Work Pointers
 
-See the [manifest](../plans/2026-12-09-001-kb-inline-decision-library-manifest.md).
+See the [work board](../../todo.md) and
+[CI/publishing plan](../plans/2026-12-15-kb-python-ci-release-manifest.md).
+The original SDK [manifest](../plans/2026-12-09-001-kb-inline-decision-library-manifest.md)
+remains historical evidence.
 
 ## Known Sharp Edges
 

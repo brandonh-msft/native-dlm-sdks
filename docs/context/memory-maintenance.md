@@ -13,3 +13,11 @@ Final refresh: the route test now resolves exact source files, public methods,
 request/response invariants, package build/import, and executed offline proof
 from PROJECT.md and its architecture/testing pointers. No invisible subsystems
 or unresolved coverage gaps remain. No graph tooling is warranted.
+
+CI/release coverage refresh: Python CI -> `.github/workflows/python-ci.yml`;
+PyPI/version tags -> `operations/python-publishing.md` and
+`.github/workflows/python-publish.yml`; retry invariants ->
+`.github/scripts/python_release.py` and its tests. The Project, architecture,
+operations and eval indexes now point to this workflow. No new SDK component
+was added. Local proof is distinct from pending live publication/protection.
+The old SDK plans remain historical, not cleanup targets.

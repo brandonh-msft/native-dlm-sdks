@@ -19,7 +19,7 @@ exposed in exception messages.
 Wheel verification:
 
 ```powershell
-uv run --isolated --no-project --with .\python\dist\native_dlm_python-0.1.0-py3-none-any.whl python -c "from pathlib import Path; import native_dlm; p=Path(native_dlm.__file__); assert 'site-packages' in str(p); assert (p.parent / 'py.typed').is_file()"
+uv run --isolated --no-project --with .\python\dist\native_dlm-0.1.0-py3-none-any.whl python -c "from pathlib import Path; import native_dlm; p=Path(native_dlm.__file__); assert 'site-packages' in str(p); assert (p.parent / 'py.typed').is_file()"
 ```
 
 Negative oracle validation: the localhost test's expected endpoint was changed
@@ -45,3 +45,29 @@ the necessary OpenSSL toolchain. Verification instead uses the existing x64
 Python 3.13.18 in an isolated ignored `python/.venv-azure`, selected through
 `UV_PROJECT_ENVIRONMENT`; the original environment is preserved. No dependency
 versions were overridden. Base and Azure-extra wheels are checked separately.
+
+## CI and release checks
+
+See [publishing setup and failure handling](python-publishing.md).
+The new workflows use the same Python checks, with Azure dependencies enabled.
+Release helpers use existing pytest, Ruff and Pyright development dependencies:
+
+```powershell
+uv run --directory python ruff check ..\.github\scripts
+uv run --directory python ruff format --check ..\.github\scripts
+uv run --directory python pyright --project ..\.github\scripts
+uv run --directory python --extra azure pytest tests ..\.github\scripts\test_python_release.py -q
+```
+
+These checks pass against integrated main base
+`a7b91988ddc52ab35491efdb1cfbcd5f823b31b0`: 126 tests and 17 subtests.
+A build-only 0.1.1 copy also passed all 109 SDK tests and Twine 7.0.0 checks.
+The actual manifest CLI recorded distribution hashes, then a deliberately wrong
+expected hash failed for the intended artifact-integrity error; no source or
+artifact was mutated. The rename was checked by installing the 0.1.0 wheel
+in isolation, importing `native_dlm`, checking distribution name `native-dlm`,
+and confirming `py.typed`.
+
+Actionlint 1.7.12 passes supported syntax with only its exact unsupported
+`concurrency.queue` diagnostic ignored. GitHub's current documentation separately
+confirms `queue: max`. Live workflow execution and PyPI uploads are not claimed.

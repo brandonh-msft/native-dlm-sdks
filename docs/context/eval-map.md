@@ -13,6 +13,7 @@ from the user's request and the public System One schema.
 |---|---|---|---|---|
 | Inline choice/boolean/score | Python API and HTTP | `python/tests/test_client.py`, `python/tests/test_http.py` | Live decision quality not evaluated | High |
 | Errors and malformed responses | HTTP trust boundary | Strict schema/error tests | No gap for offline scope | High |
+| Python CI and immutable patch publishing | GitHub events, tag ledger and PyPI files | Release-helper tests and actual versioned-build/manifest CLI | Live Actions/OIDC/tag protection and PyPI publication unverified | High |
 
 ## Existing Harnesses
 
@@ -54,3 +55,15 @@ None required.
 Live provider behavior remains unverified; offline tests prove contract wiring.
 Minimum dependency versions could not be downloaded in this environment; see
 the exact limitation in [testing operations](operations/testing.md).
+
+## CI and publishing proof
+
+Release assignment, event eligibility, out-of-order refusal, artifact integrity,
+manual-upload conflicts and partial-upload recovery are deterministic checks.
+The integrated package/helper suite passes 126 tests and 17 subtests. The
+versioned-build smoke runs the real manifest CLI and checks actual distribution
+hashes. A changed expected digest fails with the artifact-integrity error,
+without changing the artifact; the negative expectation is not saved.
+See [proof commands](operations/testing.md) and
+[first-time publishing prerequisites](operations/python-publishing.md).
+Live tag/OIDC/upload proof is deferred until owner-approved delivery.

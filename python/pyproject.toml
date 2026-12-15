@@ -3,15 +3,25 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "native-dlm-python"
+name = "native-dlm"
 version = "0.1.0"
 description = "Typed, inline Python decisions backed by the System One API"
 readme = "README.md"
 requires-python = ">=3.13"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "brandonh-msft" }]
+maintainers = [{ name = "brandonh-msft" }]
 dependencies = [
     "httpx>=0.28,<1",
     "pydantic>=2.11,<3",
 ]
+
+[project.urls]
+Homepage = "https://github.com/brandonh-msft/native-dlm-sdks"
+Documentation = "https://github.com/brandonh-msft/native-dlm-sdks/blob/main/python/README.md"
+Repository = "https://github.com/brandonh-msft/native-dlm-sdks"
+Issues = "https://github.com/brandonh-msft/native-dlm-sdks/issues"
 
 [project.optional-dependencies]
 azure = [

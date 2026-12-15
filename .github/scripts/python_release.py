@@ -1,0 +1,373 @@
+"""Assign patch releases to tested commits, without modifying repository source."""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+PROJECT = "native-dlm"
+BASE_VERSION = (0, 1, 0)
+PREFIX = "python-v"
+
+
+class ReleaseError(RuntimeError):
+    """A release must stop rather than overwrite or guess."""
+
+
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ReleaseError(message)
+
+
+def version_tuple(value: str) -> tuple[int, int, int]:
+    require(
+        bool(re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", value)),
+        "Only three-part stable release versions are supported.",
+    )
+    major, minor, patch = (int(part) for part in value.split("."))
+    return major, minor, patch
+
+
+def https_json(
+    host: str, path: str, payload: dict[str, Any] | None = None, *, missing_ok: bool = False
+) -> str | None:
+    headers = {"User-Agent": "native-dlm-release", "Accept": "application/json"}
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+    if host == "api.github.com":
+        headers["Authorization"] = f"Bearer {os.environ['GH_TOKEN']}"
+        headers["X-GitHub-Api-Version"] = "2022-11-28"
+    connection = http.client.HTTPSConnection(host, timeout=30)
+    try:
+        connection.request(
+            "GET" if payload is None else "POST",
+            path,
+            body=None if payload is None else json.dumps(payload),
+            headers=headers,
+        )
+        response = connection.getresponse()
+        if missing_ok and response.status == 404:
+            return None
+        require(
+            200 <= response.status < 300, "Release metadata API failed; retry without overwriting."
+        )
+        body = response.read(8_000_001)
+        require(len(body) <= 8_000_000, "Release metadata exceeds the safe inventory size.")
+        return body.decode("utf-8")
+    finally:
+        connection.close()
+
+
+def github(path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    value: dict[str, Any] = json.loads(https_json("api.github.com", "/" + path, payload) or "")
+    require(type(value) is dict, "Invalid GitHub object response.")
+    return value
+
+
+def tag_refs(repo: str) -> list[dict[str, Any]]:
+    value: list[dict[str, Any]] = json.loads(
+        https_json("api.github.com", f"/repos/{repo}/git/matching-refs/tags/{PREFIX}") or ""
+    )
+    require(type(value) is list, "Invalid GitHub tag inventory.")
+    return value
+
+
+def pages(path: str, key: str) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    for page in range(1, 11):
+        response = github(f"{path}&page={page}")
+        result.extend(response[key])
+        if len(response[key]) < 100:
+            return result
+    raise ReleaseError("CI history exceeds the API inventory limit; establish a reviewed baseline.")
+
+
+def pypi(version: str | None = None) -> dict[str, Any] | None:
+    suffix = f"/{version}" if version else ""
+    response = https_json("pypi.org", f"/pypi/{PROJECT}{suffix}/json", missing_ok=True)
+    if response is None:
+        return None
+    value: dict[str, Any] = json.loads(response)
+    require(type(value) is dict, "Invalid PyPI metadata.")
+    return value
+
+
+def trigger(event: dict[str, Any], repo: str) -> dict[str, Any]:
+    run = event["workflow_run"]
+    require(
+        run["conclusion"] == "success"
+        and run["event"] == "push"
+        and run["head_branch"] == "main"
+        and run["head_repository"]["full_name"] == repo,
+        "Only successful main push CI from this repository can release.",
+    )
+    require(bool(re.fullmatch(r"[a-f0-9]{40}", run["head_sha"])), "Invalid tested source SHA.")
+    return run
+
+
+def validate_receipt(receipt: dict[str, Any]) -> None:
+    require(
+        receipt.get("schema") == 1 and receipt.get("project") == PROJECT, "Invalid release record."
+    )
+    version_tuple(receipt["version"])
+    require(bool(re.fullmatch(r"[a-f0-9]{40}", receipt["source"])), "Invalid release source.")
+    require(
+        isinstance(receipt["artifact_run"], int) and receipt["artifact_run"] > 0,
+        "Invalid artifact run.",
+    )
+    require(
+        bool(re.fullmatch(r"python-release-[a-f0-9]{40}-[1-9]\d*", receipt["artifact"])),
+        "Invalid artifact name.",
+    )
+    files = receipt["files"]
+    wheel = f"native_dlm-{receipt['version']}-py3-none-any.whl"
+    sdist = f"native_dlm-{receipt['version']}.tar.gz"
+    require(
+        set(files) == {wheel, sdist}, "Release must contain exactly one expected wheel and sdist."
+    )
+    require(
+        all(
+            isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value)
+            for value in files.values()
+        ),
+        "Invalid artifact hashes.",
+    )
+
+
+def records(repo: str) -> list[dict[str, Any]]:
+    refs = tag_refs(repo)
+    result: list[dict[str, Any]] = []
+    for ref in refs:
+        require(ref["object"]["type"] == "tag", "Release tags must be immutable annotated records.")
+        tag = github(f"repos/{repo}/git/tags/{ref['object']['sha']}")
+        receipt = json.loads(tag["message"])
+        validate_receipt(receipt)
+        require(
+            ref["ref"] == f"refs/tags/{PREFIX}{receipt['version']}"
+            and tag["object"]["type"] == "commit"
+            and tag["object"]["sha"] == receipt["source"],
+            "Release tag does not match its record.",
+        )
+        result.append(receipt)
+    require(
+        len({item["source"] for item in result}) == len(result), "Duplicate source release records."
+    )
+    return sorted(result, key=lambda item: version_tuple(item["version"]))
+
+
+def remote_files(receipt: dict[str, Any], complete: bool = False) -> bool:
+    metadata = pypi(receipt["version"])
+    uploaded = (
+        {}
+        if metadata is None
+        else {item["filename"]: item["digests"]["sha256"] for item in metadata["urls"]}
+    )
+    expected = receipt["files"]
+    require(
+        all(name in expected and expected[name] == digest for name, digest in uploaded.items()),
+        "PyPI contains conflicting release files; never overwrite or skip this conflict.",
+    )
+    done = uploaded == expected
+    require(
+        not complete or done, "PyPI release is incomplete; rerun the original release workflow."
+    )
+    return done
+
+
+def choose(
+    run: dict[str, Any],
+    ledger: list[dict[str, Any]],
+    prior_runs: list[dict[str, Any]],
+    metadata: dict[str, Any] | None,
+) -> dict[str, Any]:
+    existing = [item for item in ledger if item["source"] == run["head_sha"]]
+    if existing:
+        return existing[0]
+    by_source = {item["source"]: item for item in ledger}
+    for prior in prior_runs:
+        if prior["run_number"] >= run["run_number"]:
+            continue
+        require(
+            prior["status"] == "completed",
+            "Earlier main CI is unfinished; rerun this release after it finishes.",
+        )
+        if prior["conclusion"] == "success":
+            require(
+                prior["head_sha"] in by_source,
+                "Earlier successful main CI has no release; rerun its release first.",
+            )
+            remote_files(by_source[prior["head_sha"]], complete=True)
+    for item in ledger:
+        remote_files(item, complete=True)
+    latest = version_tuple(ledger[-1]["version"]) if ledger else BASE_VERSION
+    require(
+        latest[:2] == BASE_VERSION[:2],
+        "Major/minor version changes require a release design update.",
+    )
+    if metadata:
+        known = {item["version"] for item in ledger} | {"0.1.0"}
+        require(
+            set(metadata["releases"]) <= known,
+            "PyPI has an unrecorded manual release; reconcile versions before publishing.",
+        )
+    version = f"{latest[0]}.{latest[1]}.{latest[2] + 1}"
+    return {"version": version, "source": run["head_sha"]}
+
+
+def context() -> tuple[str, dict[str, Any]]:
+    repo = os.environ["GITHUB_REPOSITORY"]
+    require(bool(re.fullmatch(r"[\w.-]+/[\w.-]+", repo)), "Invalid repository identity.")
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    run = trigger(event, repo)
+    live = github(f"repos/{repo}/actions/runs/{run['id']}")
+    trigger({"workflow_run": live}, repo)
+    require(
+        live["head_sha"] == run["head_sha"]
+        and live["workflow_id"] == run["workflow_id"]
+        and live["path"] == ".github/workflows/python-ci.yml",
+        "Trigger no longer matches tested CI.",
+    )
+    return repo, run
+
+
+def plan(repo: str, run: dict[str, Any]) -> dict[str, Any]:
+    ledger = records(repo)
+    prior = pages(
+        f"repos/{repo}/actions/workflows/{run['workflow_id']}/runs?event=push&branch=main&per_page=100",
+        "workflow_runs",
+    )
+    require(
+        len(prior) < 1000,
+        "CI history exceeds the API inventory limit; establish a reviewed release baseline.",
+    )
+    chosen = choose(run, ledger, prior, pypi())
+    if ledger and "files" not in chosen:
+        comparison = github(f"repos/{repo}/compare/{ledger[-1]['source']}...{run['head_sha']}")
+        require(
+            comparison["status"] == "ahead", "Refusing an out-of-order or rewritten-main release."
+        )
+    comparison = github(f"repos/{repo}/compare/{run['head_sha']}...main")
+    require(comparison["status"] in {"ahead", "identical"}, "Tested source is no longer on main.")
+    return chosen
+
+
+def verify_local(directory: Path, receipt: dict[str, Any]) -> None:
+    validate_receipt(receipt)
+    require(
+        {item.name for item in directory.iterdir()} - {".gitignore"}
+        == set(receipt["files"]) | {"release.json"},
+        "Unexpected artifact contents.",
+    )
+    for name, digest in receipt["files"].items():
+        path = directory / name
+        require(path.is_file() and not path.is_symlink(), "Invalid distribution file.")
+        with path.open("rb") as stream:
+            require(
+                hashlib.file_digest(stream, "sha256").hexdigest() == digest,
+                "Artifact bytes do not match the immutable release record.",
+            )
+
+
+def main() -> None:
+    command = sys.argv[1]
+    if command == "manifest":
+        directory = Path(sys.argv[2])
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+        run = trigger(event, os.environ["GITHUB_REPOSITORY"])
+        receipt = {
+            "schema": 1,
+            "project": PROJECT,
+            "version": os.environ["RELEASE_VERSION"],
+            "source": run["head_sha"],
+            "ci_run": run["id"],
+            "ci_number": run["run_number"],
+            "artifact_run": int(os.environ["GITHUB_RUN_ID"]),
+            "artifact": os.environ["RELEASE_ARTIFACT"],
+            "files": {
+                path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in directory.iterdir()
+                if path.is_file() and path.name != ".gitignore"
+            },
+        }
+        validate_receipt(receipt)
+        (directory / "release.json").write_text(
+            json.dumps(receipt, sort_keys=True), encoding="utf-8"
+        )
+        return
+    repo, run = context()
+    if command == "plan":
+        chosen = plan(repo, run)
+        existing = "files" in chosen
+        chosen.setdefault("artifact_run", int(os.environ["GITHUB_RUN_ID"]))
+        chosen.setdefault(
+            "artifact", f"python-release-{run['head_sha']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+        )
+        outputs = {key: chosen[key] for key in ("version", "source", "artifact", "artifact_run")}
+        outputs["existing"] = str(existing).lower()
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+            output.writelines(f"{key}={value}\n" for key, value in outputs.items())
+        return
+    directory = Path(sys.argv[2])
+    receipt = json.loads((directory / "release.json").read_text(encoding="utf-8"))
+    verify_local(directory, receipt)
+    require(
+        receipt["source"] == run["head_sha"], "Artifact is not from the triggering tested source."
+    )
+    if command == "reserve":
+        chosen = plan(repo, run)
+        require(
+            chosen["version"] == receipt["version"],
+            "Release assignment changed; no tag was overwritten.",
+        )
+        if "files" in chosen:
+            require(chosen == receipt, "Existing tag conflicts with rebuilt artifacts.")
+            return
+        require(
+            receipt["artifact_run"] == int(os.environ["GITHUB_RUN_ID"]),
+            "Artifact is from another run.",
+        )
+        tag = github(
+            f"repos/{repo}/git/tags",
+            {
+                "tag": PREFIX + receipt["version"],
+                "message": json.dumps(receipt, sort_keys=True),
+                "object": receipt["source"],
+                "type": "commit",
+            },
+        )
+        github(
+            f"repos/{repo}/git/refs",
+            {"ref": f"refs/tags/{PREFIX}{receipt['version']}", "sha": tag["sha"]},
+        )
+        return
+    require(command in {"verify", "complete"}, "Unknown release command.")
+    ledger = records(repo)
+    require(receipt in ledger, "Artifact has no matching immutable release tag.")
+    remote_files(receipt, complete=command == "complete")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (
+        ReleaseError,
+        KeyError,
+        ValueError,
+        TypeError,
+        OSError,
+        http.client.HTTPException,
+    ) as error:
+        # Do not print provider responses, tokens, or untrusted JSON values.
+        message = (
+            str(error)
+            if isinstance(error, ReleaseError)
+            else "Invalid release state or unavailable service."
+        )
+        print(f"::error::{message}", file=sys.stderr)
+        sys.exit(1)

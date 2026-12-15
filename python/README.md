@@ -1,4 +1,4 @@
-# native-dlm-python
+# native-dlm
 
 Inline, typed Python decisions backed by the
 [System One API](https://docs.typesafe.ai/api/system-one).
@@ -13,7 +13,10 @@ uv run python -c "from native_dlm import Decider; print(Decider.__name__)"
 ```
 
 For another project, install the local checkout with
-`uv add D:\path\to\native-dlm-python\python`. This package has not been published.
+`uv add D:\path\to\native-dlm-sdks\python`. This package has not been published.
+After the first PyPI release, install it with `uv add native-dlm` or
+`python -m pip install native-dlm`. The Python import remains `native_dlm`;
+Python identifiers cannot contain hyphens.
 
 ```python
 import os
@@ -53,7 +56,9 @@ Use a context manager or call
 ## Microsoft Foundry and Managed Identity
 
 Install the optional Azure integration in a consuming project:
-`uv add D:\path\to\native-dlm-python\python --extra azure`.
+`uv add D:\path\to\native-dlm-sdks\python --extra azure`.
+After publication, use `uv add "native-dlm[azure]"` or
+`python -m pip install "native-dlm[azure]"`.
 From this SDK checkout, use `uv run --extra azure ...`.
 API-key-only users do not need Azure Identity.
 
