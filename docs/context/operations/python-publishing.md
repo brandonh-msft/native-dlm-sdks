@@ -9,8 +9,9 @@ Only the Python SDK is implemented.
 
 `python-ci.yml`, named **Python CI**, runs on every PR targeting `main` and every
 push to `main`. It also supports merge queues. Its stable job name is
-**Python checks**. It runs Ruff lint/format, strict Pyright, offline tests with
-the Azure extra, release-helper tests, and a package build on Python 3.13.
+**Python checks**. This aggregate job requires all Python 3.13, 3.14 and 3.15
+matrix jobs to pass. Each runs Ruff lint/format, strict Pyright, offline tests
+with the Azure extra, release-helper tests, and a package build.
 There are no path filters, paid inference calls, credentials or PR publishing.
 The checkout and uv caches do not persist credentials or PR-supplied caches.
 
@@ -26,7 +27,44 @@ the `pypi` environment; both were independently read back. The environment
 allows deployment from `main` only. The delivered workflow published `0.1.1`.
 Main now requires a pull request and up-to-date **Python checks**, with no
 bypass. Matching release tags cannot be updated or deleted; creation is allowed.
-The GitHub Release addition is local and not yet delivered.
+The GitHub Release step is delivered. The action/dependency/interpreter refresh
+described below is local and not yet delivered.
+
+## Dependency and interpreter policy
+
+Development and release builds target Python 3.15. CI checks 3.13, 3.14 and
+3.15, while the library's `requires-python = ">=3.13"` and Ruff/Pyright
+minimum-version targets remain unchanged. CPython has no LTS designation.
+[Python's downloads page](https://www.python.org/downloads/) lists 3.15.3 as
+the latest stable release; the available uv installation supplies 3.15.2.
+This host also verified compatibility on 3.13.18 and 3.14.10.
+
+Python package resolution uses the configured corporate feed, not alternate
+download sources. The latest available direct versions verified for this update
+are HTTPX 0.29.0, Pydantic 2.14.4, Azure Identity 1.27.1, Hatchling 1.33.0,
+pytest 9.2.0, Ruff 0.17.6 and Pyright 1.1.414. Twine remains 7.0.0.
+Public PyPI lists Ruff 0.17.7, but that version is unavailable on this feed.
+Runtime and optional dependency ranges still allow older compatible versions;
+the refreshed local lock resolves the latest available versions. Development
+and build-tool minimums reflect this update. The lock remains ignored because
+it can contain machine-specific feed locations; no credentials or feed URLs
+are committed, and CI uses its configured package source.
+
+Every action remains pinned to the verified upstream stable release commit:
+
+| Action | Stable version |
+|---|---|
+| [actions/checkout](https://github.com/actions/checkout/releases/tag/v7.0.1) | 7.0.1 |
+| [astral-sh/setup-uv](https://github.com/astral-sh/setup-uv/releases/tag/v10.4.2) | 10.4.2 |
+| [actions/upload-artifact](https://github.com/actions/upload-artifact/releases/tag/v7.0.2) | 7.0.2 |
+| [actions/download-artifact](https://github.com/actions/download-artifact/releases/tag/v8.0.2) | 8.0.2 |
+| [pypa/gh-action-pypi-publish](https://github.com/pypa/gh-action-pypi-publish/releases/tag/v1.14.3) | 1.14.3, already current |
+
+The workflows use GitHub-hosted Ubuntu runners, compatible with the updated
+Node runtime. Checkout's unsafe fork option is not enabled. uv caching stays
+disabled, artifact uploads retain their default archive format, and artifact
+downloads now fail on digest mismatch by default. Existing receipt/hash
+validation still runs before publication.
 
 ## PyPI Trusted Publisher properties
 
@@ -159,7 +197,7 @@ This change does not retrospectively create a GitHub Release for `0.1.1`.
 | Authors/maintainers | Present: `brandonh-msft` for both; no public email address added |
 | Project URLs | Present: homepage, source, issues and Python documentation under `https://github.com/brandonh-msft/native-dlm-sdks` |
 | Description and README | Present; Twine checks rendering. Review Markdown links because local relative links may not work on PyPI |
-| Python compatibility | Existing `requires-python = ">=3.13"`. CI currently checks 3.13, not every future Python version |
+| Python compatibility | `requires-python = ">=3.13"` remains unchanged. CI checks 3.13, 3.14 and 3.15; development and releases target 3.15 |
 | Classifiers | Optional. Add accurate Python, audience and maturity classifiers only when supported by evidence |
 
 License, author/maintainer and project URL choices are configured.

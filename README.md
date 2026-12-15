@@ -19,7 +19,9 @@ Both providers use the same decision contract.
 
 ## Development
 
-Install [uv](https://docs.astral.sh/uv/) and Python 3.13+, then run from the root:
+Install [uv](https://docs.astral.sh/uv/), then run from the root.
+Development and release builds target Python 3.15; the package supports Python
+3.13+ and CI tests 3.13, 3.14 and 3.15. CPython does not designate LTS releases.
 
 ```shell
 uv sync --directory python --extra azure
@@ -35,6 +37,7 @@ inference. Build artifacts go to `python/dist/`. The source package and tests
 live under `python/src/` and `python/tests/`.
 
 `Python CI` runs on PRs targeting `main` and pushes to `main`.
+The required `Python checks` job passes only when every supported-version job passes.
 The separate publishing workflow creates a patch-version tag, publishes to PyPI,
 and creates a GitHub Release only after successful main-push CI. See the
 [first-time PyPI setup](docs/context/operations/python-publishing.md) for the

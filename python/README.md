@@ -243,6 +243,8 @@ No async, batching, image/box support, or model discovery is included.
 ## Development
 
 Run in `python/`, or use the root commands in [AGENTS.md](../AGENTS.md).
+The development interpreter is Python 3.15; CI also tests 3.13 and 3.14.
+The package minimum remains Python 3.13.
 
 ```powershell
 uv run --extra azure pytest

@@ -13,16 +13,20 @@ permissions:
 
 jobs:
   checks:
-    name: Python checks
+    name: Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.14", "3.15"]
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python-version }}
           enable-cache: false
       - name: Install Python and Azure dependencies
         run: uv sync --directory python --extra azure
@@ -42,3 +46,15 @@ jobs:
           uv run --directory python pytest ../.github/scripts/test_python_release.py
       - name: Build package
         run: uv build --directory python
+
+  checks-complete:
+    name: Python checks
+    needs: checks
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every supported Python version
+        env:
+          RESULT: ${{ needs.checks.result }}
+        run: test "$RESULT" = "success"

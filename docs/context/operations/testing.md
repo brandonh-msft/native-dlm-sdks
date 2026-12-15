@@ -2,6 +2,9 @@
 
 All commands run from the repository root and need no inference credentials.
 `uv run` resolves the project automatically; do not run a separate sync first.
+Development targets Python 3.15 while retaining Python 3.13+ support.
+CI tests 3.13, 3.14 and 3.15; the stable `Python checks` job requires all three
+to pass.
 
 | Command | Scope |
 |---|---|
@@ -71,3 +74,10 @@ and confirming `py.typed`.
 Actionlint 1.7.12 passes supported syntax with only its exact unsupported
 `concurrency.queue` diagnostic ignored. GitHub's current documentation separately
 confirms `queue: max`. Live workflow execution and PyPI uploads are not claimed.
+
+The action/dependency refresh passes 128 tests and 23 subtests on this host's
+Python 3.13.18, 3.14.10 and 3.15.2. Source/helper lint, formatting, strict typing,
+wheel/sdist build and strict Twine checks pass on 3.15.2 using the latest
+packages available on the configured corporate feed.
+See [version policy](python-publishing.md#dependency-and-interpreter-policy)
+for the verified versions and the Python patch-availability limitation.
