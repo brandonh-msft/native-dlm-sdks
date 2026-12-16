@@ -15,10 +15,11 @@ without separate authorization.
 ## CI and release checks
 
 `.NET CI` uses only the .NET 10 SDK. A cheap change-detection job and the stable
-`.NET checks` aggregate run on main pushes and pull requests. The build, tests,
-coverage upload, and pack run only for `dotnet/**`, shared formatting/license
-inputs, and .NET or synchronization helpers. Python-only, TypeScript-only,
-and root documentation changes do not start a .NET build in that workflow.
+`.NET checks` aggregate run on main pushes, pull requests, and merge-queue
+checks. The build, tests, coverage upload, and pack run only for `dotnet/**`,
+shared formatting/license inputs, and .NET or synchronization helpers.
+Python-only, TypeScript-only, and root documentation changes do not start a
+.NET build in that workflow.
 Changed .NET inputs cannot pass with skipped or failed tests.
 
 A synchronized release requires the same-source CI aggregates for all three

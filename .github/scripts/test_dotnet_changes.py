@@ -12,6 +12,19 @@ import release_changes
 
 
 class DotnetChangesTests(unittest.TestCase):
+    def test_merge_queue_uses_its_base_and_head_for_change_detection(self) -> None:
+        workflow = (Path(__file__).parent.parent / "workflows" / "dotnet-ci.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("  merge_group:\n    types: [checks_requested]", workflow)
+        self.assertIn("github.event.merge_group.base_sha", workflow)
+        self.assertIn("github.event.merge_group.head_sha", workflow)
+        self.assertIn('git diff --name-only --no-renames -z "$BASE_SHA" "$HEAD_SHA"', workflow)
+        self.assertTrue(
+            release_changes.dotnet_release_eligible(["dotnet/src/NativeDlm/Decider.cs"])
+        )
+        self.assertFalse(release_changes.dotnet_release_eligible(["README.md"]))
+
     def test_only_dotnet_or_shared_release_inputs_run_dotnet_checks(self) -> None:
         for path in [
             "dotnet/src/NativeDlm/Decider.cs",
