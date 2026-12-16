@@ -26,6 +26,7 @@ pnpm --dir typescript typecheck
 pnpm --dir typescript coverage
 pnpm --dir typescript build
 python -m unittest discover -s .github/scripts -p "test_typescript_*.py"
+python -m unittest discover -s .github/scripts -p "test_synchronized_release.py"
 ```
 
 The TypeScript coverage gate requires 80% in each reported category. Tests use

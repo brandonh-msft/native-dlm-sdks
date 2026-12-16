@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       python: ${{ steps.changes.outputs.python }}
+      release: ${{ steps.changes.outputs.release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -104,5 +105,8 @@ jobs:
             test "$RESULT" = "success"
           fi
       - name: Python release eligible
-        if: needs.changes.outputs.python == 'true'
+        if: needs.changes.outputs.release == 'true'
         run: echo "Python build inputs changed and every supported version passed."
+      - name: Python matrix checks executed
+        if: needs.checks.result == 'success'
+        run: echo "Every supported Python version executed successfully."

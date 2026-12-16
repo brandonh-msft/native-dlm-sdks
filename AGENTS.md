@@ -96,6 +96,15 @@ When adding another SDK, port the current shared behavior and focused contract
 cases before marking it supported. Do not add a parity framework merely to
 enforce these instructions.
 
+## Synchronized SDK releases
+
+Every supported SDK package must use the same release version. A change or
+version bump in any one SDK must trigger a release of every supported SDK at
+that exact version. Plan and validate all packages together; do not publish
+one SDK independently. Recover interrupted releases using their original
+version and artifacts before assigning another version. Add new SDKs to the
+shared release process before marking them supported.
+
 ## Secrets
 
 Keep credentials, environments, caches, and build outputs out of Git.

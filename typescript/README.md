@@ -3,12 +3,20 @@
 Make typed decisions using the System One API. Every call supplies the state to
 evaluate. Calls return promises.
 
-The npm package is not published yet. After publication, install it with
-`pnpm add native-dlm`. To try a local checkout, run
+The package is not published yet. After publication, add this line to your
+application's `.npmrc`:
+
+```text
+@brandonh-msft:registry=https://npm.pkg.github.com
+```
+
+Authenticate to GitHub Packages with a personal access token (classic) with
+`read:packages`, then run `pnpm add @brandonh-msft/native-dlm`. Keep the token
+out of your project files. To try a local checkout, run
 `pnpm add D:\path\to\native-dlm-sdks\typescript` from your application.
 
 ```typescript
-import { Decider } from "native-dlm";
+import { Decider } from "@brandonh-msft/native-dlm";
 
 const client = new Decider("https://api.typesafe.ai", "jev-latest", {
   apiKey: process.env.TYPESAFE_API_KEY!,
@@ -56,7 +64,7 @@ pnpm add @azure/identity
 
 ```typescript
 import { DefaultAzureCredential } from "@azure/identity";
-import { Decider } from "native-dlm";
+import { Decider } from "@brandonh-msft/native-dlm";
 
 const credential = new DefaultAzureCredential();
 const client = new Decider(

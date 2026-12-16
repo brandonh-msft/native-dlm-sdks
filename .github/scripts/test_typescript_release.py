@@ -214,17 +214,12 @@ class ReleaseTests(unittest.TestCase):
             ):
                 release.context()
 
-    def test_typescript_workflow_paths_do_not_trigger_python_releases(self) -> None:
+    def test_typescript_ci_uses_shared_release_eligibility_without_path_filters(self) -> None:
         workflow = (Path(__file__).parent.parent / "workflows" / "typescript-ci.yml").read_text()
-        for pattern in [
-            '"typescript/**"',
-            '".github/workflows/typescript-ci.yml"',
-            '".github/workflows/typescript-publish.yml"',
-            '".github/scripts/typescript_*"',
-            '".github/scripts/test_typescript_*"',
-        ]:
-            self.assertEqual(workflow.count(pattern), 2)
-        self.assertNotIn('"python/**"', workflow)
+        self.assertIn("typescript_changes.py", workflow)
+        self.assertIn("needs.changes.outputs.release == 'true'", workflow)
+        self.assertNotIn("paths:", workflow)
+        self.assertNotIn("typescript-publish.yml", workflow)
 
 
 if __name__ == "__main__":

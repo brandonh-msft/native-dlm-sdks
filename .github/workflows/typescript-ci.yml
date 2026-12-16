@@ -3,27 +3,44 @@ name: TypeScript CI
 on:
   pull_request:
     branches: [main]
-    paths:
-      - "typescript/**"
-      - ".github/workflows/typescript-ci.yml"
-      - ".github/workflows/typescript-publish.yml"
-      - ".github/scripts/typescript_*"
-      - ".github/scripts/test_typescript_*"
   push:
     branches: [main]
-    paths:
-      - "typescript/**"
-      - ".github/workflows/typescript-ci.yml"
-      - ".github/workflows/typescript-publish.yml"
-      - ".github/scripts/typescript_*"
-      - ".github/scripts/test_typescript_*"
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      checks: ${{ steps.changes.outputs.checks }}
+      release: ${{ steps.changes.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changes
+        name: Detect TypeScript build inputs
+        env:
+          BASE_SHA: ${{ github.event.before || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.after || github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            BASE_SHA="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
+          elif [[ "$BASE_SHA" =~ ^0+$ ]]; then
+            BASE_SHA="$(git hash-object -t tree /dev/null)"
+          fi
+          git diff --name-only --no-renames -z "$BASE_SHA" "$HEAD_SHA" -- |
+            python3 .github/scripts/typescript_changes.py
+
   checks:
     name: Node ${{ matrix.node }}
+    needs: changes
+    if: needs.changes.outputs.checks == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -59,16 +76,30 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - run: python3 -m unittest discover -s .github/scripts -p "test_typescript_*.py"
+      - run: python3 -m unittest discover -s .github/scripts -p "test_synchronized_release.py"
 
   checks-complete:
     name: TypeScript checks
-    needs: checks
+    needs: [changes, checks]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Require every supported Node version
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          TYPESCRIPT_CHANGED: ${{ needs.changes.outputs.checks }}
           RESULT: ${{ needs.checks.result }}
-        run: test "$RESULT" = "success"
+        run: |
+          test "$CHANGES_RESULT" = "success"
+          if [ "$TYPESCRIPT_CHANGED" = "false" ]; then
+            test "$RESULT" = "skipped"
+          else
+            test "$TYPESCRIPT_CHANGED" = "true"
+            test "$RESULT" = "success"
+          fi
       - name: TypeScript release eligible
-        run: echo "All supported Node versions passed."
+        if: needs.changes.outputs.release == 'true'
+        run: echo "TypeScript build inputs changed and every supported Node version passed."
+      - name: TypeScript matrix checks executed
+        if: needs.checks.result == 'success'
+        run: echo "Every supported Node version executed successfully."

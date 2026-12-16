@@ -9,9 +9,9 @@ This repository houses language SDKs.
 | SDK | Package / import | Documentation |
 |---|---|---|
 | Python 3.13+ | `native-dlm` / `native_dlm` | [Usage and API](python/README.md) |
-| TypeScript / Node 20+ | `native-dlm` | [Usage and API](typescript/README.md) |
+| TypeScript / Node 20+ | `@brandonh-msft/native-dlm` | [Usage and API](typescript/README.md) |
 
-The TypeScript package is not yet published to npm.
+The TypeScript package is not yet published to GitHub Packages.
 
 Choices carry both a key and a description. Each call supplies the state to
 evaluate, and selection returns the original matching choice object rather
@@ -54,16 +54,12 @@ pnpm --dir typescript build
 ```
 
 CI checks Node 20, 22, 24, and 26. Foundry needs Node 22 or later.
-The [npm release workflow](docs/context/operations/typescript-publishing.md)
-stays disabled until its trusted publisher is configured and explicitly enabled.
-
-`Python CI` runs on PRs targeting `main` and pushes to `main`.
-Python checks run only when Python package or build inputs change. Unrelated docs
-and other SDKs complete the required `Python checks` status without running Python.
-The separate publishing workflow creates a patch-version tag, publishes to PyPI,
-and creates a GitHub Release only after relevant main-push CI passes. See the
-[first-time PyPI setup](docs/context/operations/python-publishing.md) for the
-required repository settings, package metadata and retry behavior.
+Both SDKs release together at the same version. A Python-only or TypeScript-only
+release builds and publishes both packages after their CI checks pass. Publishing
+requires both registries to be configured and explicitly enabled. See the
+[PyPI setup](docs/context/operations/python-publishing.md) and
+[GitHub Packages setup](docs/context/operations/typescript-publishing.md)
+for permissions and recovery.
 
 ## Cross-language contract
 

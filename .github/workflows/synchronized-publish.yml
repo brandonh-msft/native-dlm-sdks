@@ -1,0 +1,332 @@
+name: Synchronized SDK release
+
+on:
+  workflow_run:
+    workflows: [Python CI, TypeScript CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: synchronized-native-dlm-release
+  queue: max
+
+jobs:
+  plan:
+    if: >-
+      vars.PYPI_PUBLISH_ENABLED == 'true' &&
+      vars.NPM_PUBLISH_ENABLED == 'true' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      version: ${{ steps.plan.outputs.version }}
+      source: ${{ steps.plan.outputs.source }}
+      artifact: ${{ steps.plan.outputs.artifact }}
+      artifact_run: ${{ steps.plan.outputs.artifact_run }}
+      existing: ${{ steps.plan.outputs.existing }}
+      python_ci_run_id: ${{ steps.plan.outputs.python_ci_run_id }}
+      python_ci_run_attempt: ${{ steps.plan.outputs.python_ci_run_attempt }}
+      typescript_ci_run_id: ${{ steps.plan.outputs.typescript_ci_run_id }}
+      typescript_ci_run_attempt: ${{ steps.plan.outputs.typescript_ci_run_attempt }}
+      python_source_version: ${{ steps.plan.outputs.python_source_version }}
+      typescript_source_version: ${{ steps.plan.outputs.typescript_source_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github
+          persist-credentials: false
+      - id: plan
+        name: Wait for both CI runs and assign one shared version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NPM_BASELINE_INTEGRITY: ${{ vars.NPM_BASELINE_INTEGRITY }}
+        run: python3 .github/scripts/synchronized_release.py plan
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.existing == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: tools
+          sparse-checkout: .github
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.source }}
+          path: source
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.15"
+          enable-cache: false
+      - uses: pnpm/action-setup@c336a2788d9774dccfdeb4823a5058ccc9f07453 # v4.3.0
+        with:
+          version: 10.30.3
+          run_install: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - name: Version and validate both tested SDKs
+        working-directory: source
+        env:
+          SOURCE_SHA: ${{ needs.plan.outputs.source }}
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          PYTHON_SOURCE_VERSION: ${{ needs.plan.outputs.python_source_version }}
+          TYPESCRIPT_SOURCE_VERSION: ${{ needs.plan.outputs.typescript_source_version }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+
+          test "$(uv version --directory python --short)" = "$PYTHON_SOURCE_VERSION"
+          uv version --directory python "$RELEASE_VERSION"
+          uv sync --directory python --extra azure
+          uv run --directory python --extra azure ruff check .
+          uv run --directory python --extra azure ruff format --check .
+          uv run --directory python --extra azure pyright
+          uv run --directory python --extra azure pytest
+          mkdir -p "$GITHUB_WORKSPACE/dist/python"
+          uv build --directory python --out-dir "$GITHUB_WORKSPACE/dist/python"
+          uvx --from twine==7.0.0 twine check --strict "$GITHUB_WORKSPACE"/dist/python/*
+
+          node -e 'const fs=require("node:fs"); const p="typescript/package.json"; const v=JSON.parse(fs.readFileSync(p)); if(v.version!==process.env.TYPESCRIPT_SOURCE_VERSION) process.exit(1); v.version=process.env.RELEASE_VERSION; fs.writeFileSync(p,JSON.stringify(v,null,2)+"\n")'
+          pnpm --dir typescript install --frozen-lockfile
+          pnpm --dir typescript lint
+          pnpm --dir typescript format
+          pnpm --dir typescript typecheck
+          pnpm --dir typescript coverage
+          pnpm --dir typescript build
+          mkdir -p "$GITHUB_WORKSPACE/dist/typescript"
+          pnpm --dir typescript pack --pack-destination "$GITHUB_WORKSPACE/dist/typescript"
+      - name: Record both package hashes in one receipt
+        env:
+          SOURCE_SHA: ${{ needs.plan.outputs.source }}
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          PYTHON_CI_RUN_ID: ${{ needs.plan.outputs.python_ci_run_id }}
+          PYTHON_CI_RUN_ATTEMPT: ${{ needs.plan.outputs.python_ci_run_attempt }}
+          TYPESCRIPT_CI_RUN_ID: ${{ needs.plan.outputs.typescript_ci_run_id }}
+          TYPESCRIPT_CI_RUN_ATTEMPT: ${{ needs.plan.outputs.typescript_ci_run_attempt }}
+        run: python3 tools/.github/scripts/synchronized_release.py manifest dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.plan.outputs.artifact }}
+          path: dist
+          if-no-files-found: error
+          retention-days: 90
+
+  reserve:
+    needs: [plan, build]
+    if: needs.plan.outputs.release == 'true' && needs.plan.outputs.existing == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.plan.outputs.artifact }}
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NPM_BASELINE_INTEGRITY: ${{ vars.NPM_BASELINE_INTEGRITY }}
+        run: python3 .github/scripts/synchronized_release.py reserve dist
+
+  publish-python:
+    needs: [plan, build, reserve, verify-python, verify-typescript]
+    if: >-
+      always() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      (needs.plan.outputs.existing == 'true' || needs.reserve.result == 'success') &&
+      needs.verify-python.result == 'success' && needs.verify-typescript.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/project/native-dlm/
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.plan.outputs.artifact }}
+          path: dist
+          run-id: ${{ needs.plan.outputs.artifact_run }}
+          github-token: ${{ github.token }}
+      - name: Prepare verified Python distributions
+        if: needs.verify-python.outputs.published == 'false'
+        run: |
+          mkdir upload
+          cp dist/python/*.whl dist/python/*.tar.gz upload/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        if: needs.verify-python.outputs.published == 'false'
+        with:
+          packages-dir: upload/
+          skip-existing: true
+      - name: Verify complete PyPI upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/synchronized_release.py complete-python dist
+
+  publish-typescript:
+    needs: [plan, build, reserve, verify-python, verify-typescript]
+    if: >-
+      always() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      (needs.plan.outputs.existing == 'true' || needs.reserve.result == 'success') &&
+      needs.verify-python.result == 'success' && needs.verify-typescript.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: npm
+      url: https://github.com/brandonh-msft/native-dlm-python/packages
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.plan.outputs.artifact }}
+          path: dist
+          run-id: ${{ needs.plan.outputs.artifact_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      - name: Publish with scoped GitHub Packages token
+        if: needs.verify-typescript.outputs.published == 'false'
+        env:
+          PACKAGE: ${{ needs.plan.outputs.version }}
+          NPM_CONFIG_REGISTRY: https://npm.pkg.github.com
+          NODE_AUTH_TOKEN: ${{ github.token }}
+        run: |
+          npm config set //npm.pkg.github.com/:_authToken "$NODE_AUTH_TOKEN" --location=user
+          npm publish "dist/typescript/brandonh-msft-native-dlm-$PACKAGE.tgz" --registry https://npm.pkg.github.com
+      - name: Verify complete npm upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/synchronized_release.py complete-typescript dist
+
+  verify-typescript:
+    needs: [plan, build, reserve]
+    if: >-
+      always() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      (needs.plan.outputs.existing == 'true' || needs.reserve.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+    outputs:
+      published: ${{ steps.verify.outputs.published }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.plan.outputs.artifact }}
+          path: dist
+          run-id: ${{ needs.plan.outputs.artifact_run }}
+          github-token: ${{ github.token }}
+      - id: verify
+        name: Verify the shared release record and GitHub Packages state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/synchronized_release.py verify-typescript dist
+
+  verify-python:
+    needs: [plan, build, reserve]
+    if: >-
+      always() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      (needs.plan.outputs.existing == 'true' || needs.reserve.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      published: ${{ steps.verify.outputs.published }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.plan.outputs.artifact }}
+          path: dist
+          run-id: ${{ needs.plan.outputs.artifact_run }}
+          github-token: ${{ github.token }}
+      - id: verify
+        name: Verify the shared release record and PyPI state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/synchronized_release.py verify-python dist
+
+  github-release:
+    needs: [plan, publish-python, publish-typescript, verify-python, verify-typescript]
+    if: >-
+      always() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      needs.publish-python.result == 'success' && needs.publish-typescript.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.plan.outputs.artifact }}
+          path: dist
+          run-id: ${{ needs.plan.outputs.artifact_run }}
+          github-token: ${{ github.token }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/synchronized_release.py github-release dist

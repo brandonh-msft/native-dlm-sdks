@@ -3,5 +3,11 @@
   "typeCheckingMode": "strict",
   "reportMissingTypeStubs": false,
   "extraPaths": ["."],
-  "include": ["python_*.py", "test_python_*.py"]
+  "include": [
+    "python_*.py",
+    "release_changes.py",
+    "synchronized_release.py",
+    "test_python_*.py",
+    "typescript_changes.py"
+  ]
 }

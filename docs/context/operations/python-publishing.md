@@ -3,6 +3,8 @@
 The GitHub repository is
 [`brandonh-msft/native-dlm-sdks`](https://github.com/brandonh-msft/native-dlm-sdks).
 The PyPI distribution is `native-dlm`; Python imports use `native_dlm`.
+The TypeScript package is intended for GitHub Packages but is not published yet.
+Every release assigns the same version to both packages.
 
 ## What runs
 
@@ -16,10 +18,11 @@ release-helper tests, and a package build.
 | Changed path | Python checks and release eligibility |
 |---|---|
 | `python/**` | Required: SDK, tests, package metadata, lockfile, Python version, license and packaged README |
-| `.github/workflows/python-ci.yml`, `.github/workflows/python-publish.yml` | Required: Python validation and publishing behavior |
+| `typescript/**` | Required: both SDK matrices run; both packages release together |
+| `.github/workflows/python-ci.yml`, `.github/workflows/synchronized-publish.yml` | Required: Python validation and publishing behavior |
 | `.github/scripts/python_changes.py`, `python_release.py`, their `test_python_*.py` files, `ruff.toml`, `pyrightconfig.json` | Required: Python change detection and release tooling |
 | Root `.editorconfig`, `.gitignore`, `LICENSE` | Required: shared formatting, build inventory and licensing inputs |
-| Root `README.md`, `docs/**`, other SDKs and unrelated workflows | Skipped unless the same change also touches a relevant path |
+| Root `README.md`, `docs/**` and unrelated workflows | Skipped unless the same change also touches a relevant path |
 
 `python/README.md` is deliberately included: it becomes the package description.
 PRs compare the merge base with the PR head, main pushes compare the complete
@@ -34,24 +37,17 @@ outputs, canceled jobs and failed Python checks cannot produce a passing gate.
 There are no paid inference calls, credentials or PR publishing.
 The checkout and uv caches do not persist credentials or PR-supplied caches.
 
-`python-publish.yml` runs after that workflow completes. It accepts only
-successful CI originally triggered by a push to `main` in this repository.
-It checks the triggering run again through GitHub's API and checks out its
-exact tested SHA, not the latest main tip. Helpers come from the trusted
-publishing-workflow revision; no downloaded CI artifact is executed.
-Before installing build tooling or assigning a version, it reads the required
-check's eligibility step from the exact successful CI run attempt and source SHA.
-Unrelated pushes skip every build, tag, upload and GitHub Release job.
-Older CI runs without the eligibility step retain their original release policy.
+`synchronized-publish.yml` runs after either SDK's CI completes. It requires
+successful Python and TypeScript CI for the same main-push commit. It checks
+the exact CI attempts, builds both packages from that commit, and assigns one
+version. Unrelated pushes do not publish. It uses trusted workflow scripts,
+not executable artifacts from CI.
 
-Publishing runs only when the repository variable `PYPI_PUBLISH_ENABLED`
-equals the lowercase string `true`. The Project configured this variable and
-the `pypi` environment; both were independently read back. The environment
-allows deployment from `main` only. The delivered workflow published `0.1.1`.
-Main now requires a pull request and up-to-date **Python checks**, with no
-bypass. Matching release tags cannot be updated or deleted; creation is allowed.
-The GitHub Release step is delivered. The action/dependency/interpreter refresh
-described below is local and not yet delivered.
+Publishing requires both `PYPI_PUBLISH_ENABLED` and `NPM_PUBLISH_ENABLED` to be
+the lowercase string `true`, plus working credentials and permissions for
+both registries. A missing or incomplete release blocks later releases. The
+previous Python-only workflow published `0.1.1`; this does not establish that
+the new synchronized workflow has been configured or run.
 
 ## Dependency and interpreter policy
 
@@ -98,10 +94,10 @@ In [PyPI account publishing](https://pypi.org/manage/account/publishing/), use:
 | PyPI project name | `native-dlm` |
 | GitHub owner | `brandonh-msft` |
 | Repository name | `native-dlm-sdks` |
-| Workflow filename | `python-publish.yml` |
+| Workflow filename | `synchronized-publish.yml` |
 | Environment name | `pypi` |
 
-Use the filename, not `.github/workflows/python-publish.yml` or the workflow's
+Use the filename, not `.github/workflows/synchronized-publish.yml` or the workflow's
 display name. If the repository, workflow filename or environment changes,
 update the publisher before publishing.
 
@@ -132,25 +128,26 @@ the GitHub Release job has no OIDC publishing permission.
    Enable up-to-date checks or a merge queue. Run CI once if GitHub has not
    discovered the check name yet. Do not add the publishing job as a PR check:
    it is deliberately skipped for PRs. YAML alone cannot enforce merge rules.
-3. Protect tags matching **python-v*** against updates and deletion, with no
+3. Protect tags matching **synchronized-v*** against updates and deletion, with no
    unrestricted bypass. Allow the release workflow to create new matching
    tags. Do not impose a tag-creation rule that blocks its `GITHUB_TOKEN`;
    resolve that policy explicitly rather than adding a broad bypass or PAT.
    The workflow never changes main, force-pushes, deletes tags or updates releases.
-4. Review the package metadata below and ensure the Trusted Publisher matches.
-   Then create repository Actions variable **PYPI_PUBLISH_ENABLED=true**.
-   Enable only after all prerequisites are reviewed. The variable is already
-   enabled. Repository rules are configured separately from workflow files.
+4. Update the existing PyPI trusted publisher to the new workflow filename.
+   Configure GitHub Packages as described in the
+   [TypeScript publishing guide](typescript-publishing.md). Only after both
+   registries and protections are ready, set repository Actions variables
+   **PYPI_PUBLISH_ENABLED=true** and **NPM_PUBLISH_ENABLED=true**.
 
 ## Version and retry rules
 
-The source manifest stays at baseline **0.1.0**. The first release becomes
-**0.1.1** with annotated tag **python-v0.1.1**. Later releases increment the patch
-by one from the last recorded release. The build workspace alone gets the
-assigned version. The workflow reruns lint, format, typing and tests after
-that change, then validates the wheel and source archive with Twine.
-Changing the baseline or major/minor release line needs an explicit update
-to the release helper and baseline guard; do not silently edit it on main.
+With unchanged source versions, the next release increments the patch after
+the highest recorded release. A version bump in either source manifest
+requests that exact version for both packages. Conflicting, previously used,
+or downgraded versions stop the release. Builds receive the shared version
+without changing the source commit. The workflow records an annotated
+**synchronized-vX.Y.Z** tag, reruns checks, and validates the Python wheel
+and source archive with Twine.
 
 The annotated tag points to the **exact CI-tested source commit**. Its JSON
 message records distribution hashes and the artifact's workflow run/name.
@@ -161,9 +158,9 @@ version-bump CI loop.
 The entire release workflow is serialized using GitHub's `queue: max`.
 GitHub retains up to 100 pending runs; overflow runs must be rerun. Queue
 order is not source order. Before a new version is assigned, the helper
-requires earlier main push CI to finish and earlier successful Python-relevant
-pushes to have complete releases. Successful no-op CI does not need a release and
-does not block a later Python change. A newer source cannot release behind the last tag.
+requires earlier main push CI to finish and earlier successful release-eligible
+pushes to have complete releases. Successful no-op CI does not need a release.
+A newer source cannot release behind the last tag.
 If CI finishes out of order, the newer release **fails safely**: rerun it after
 the earlier release finishes. Failed earlier CI does not publish; if that
 old CI later succeeds after a newer version was published, it cannot become
@@ -172,7 +169,8 @@ main or the version ledger.
 
 | Failure or rerun | Required behavior |
 |---|---|
-| Same source already tagged | Reuse its version and original artifact; never allocate another patch |
+| Same source already tagged | Reuse its shared version and original artifact; never allocate another patch |
+| Only one registry accepted the release | Rerun the original release to complete the other registry at the same version |
 | Tag API response lost | Rerun; discover the existing immutable tag before allocating |
 | Some files uploaded | Verify existing filename/SHA-256 pairs, upload missing files, then verify completeness |
 | Upload succeeded but PyPI metadata is delayed | Poll read-only metadata for up to 120 seconds; fail if both matching files are still not visible |
@@ -181,7 +179,7 @@ main or the version ledger.
 | Artifact expired or unavailable | Stop; restore the exact retained bytes from a verified backup, not a rebuilt substitute |
 | Network/OIDC/upload error | Fail visibly; resolve it and rerun the original release, not a new version |
 | Main rewritten or source older than last release | Stop; no tag or package overwrite |
-| GitHub Release missing after completed PyPI upload | Rerun the original workflow; create the release using its existing tag and verified artifact |
+| GitHub Release missing after both uploads | Rerun the original workflow; create the release using its existing tag and verified artifacts |
 | GitHub Release response lost | Read the release by tag on retry; reuse it only if its metadata matches the release record |
 | Existing GitHub Release conflicts | Stop; do not edit, delete or replace it |
 
@@ -207,13 +205,10 @@ remain single reads.
 
 ## GitHub Releases
 
-Future workflow executions create a published, non-prerelease GitHub Release
-after verifying the PyPI upload. Its name is `native-dlm X.Y.Z` and its tag is
-the existing `python-vX.Y.Z` tag pointing to the tested commit. Release notes
-link to PyPI and that commit, and include the two distribution hashes plus a
-fingerprint of the tag's release record. Distribution files remain on PyPI;
-this step does not upload GitHub assets or mark the release as the repository's
-latest release, so other language SDKs can use their own release policy.
+The synchronized workflow creates a published, non-prerelease GitHub Release
+only after both registries verify their uploads. Its `synchronized-vX.Y.Z` tag
+points to the tested commit, and its notes contain hashes for both packages.
+It does not upload GitHub release assets or mark the release as latest.
 
 The step checks for an existing release before creating one. Matching releases
 are reused without mutation. A different tag, target, title, body, draft state
