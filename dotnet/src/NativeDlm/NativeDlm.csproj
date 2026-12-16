@@ -4,7 +4,7 @@
     <Version>0.1.0</Version>
     <Description>Inline decisions using the System One API.</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <RepositoryUrl>https://github.com/brandonh-msft/native-dlm-python</RepositoryUrl>
+    <RepositoryUrl>https://github.com/brandonh-msft/native-dlm-sdks</RepositoryUrl>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
 </Project>
