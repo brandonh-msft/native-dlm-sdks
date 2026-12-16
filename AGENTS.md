@@ -3,10 +3,11 @@
 ## Layout and scope
 
 This is a multi-language SDK monorepo for the System One decision API.
-Python is currently the **only implemented SDK**:
+Python and TypeScript are the implemented SDKs:
 
 - `python/`: Python distribution, package manifest, local lock/environment,
   source, tests, and language-specific usage.
+- `typescript/`: TypeScript package, lockfile, source, tests, and usage.
 - `docs/context/`, `docs/brainstorms/`, `docs/plans/`: shared context and workflow
   requirements, plans, and evidence. Keep these accurate when scope changes.
 - `config/architecture-components.json`: declared source component boundary.
@@ -39,6 +40,13 @@ Python uses a typed `src` layout, Hatchling, HTTPX, and Pydantic v2. Preserve
 regressions in the existing tests rather than weakening checks or swallowing
 errors. Keep dependencies direct and changes proportionate.
 
+TypeScript uses pnpm. Run `pnpm --dir typescript install --frozen-lockfile`,
+`pnpm --dir typescript typecheck`, `pnpm --dir typescript coverage`, and
+`pnpm --dir typescript build`. Run `pnpm --dir typescript lint` and
+`pnpm --dir typescript format` for lint and formatting checks. API-key use supports Node 20+; Foundry use
+requires Node 22+ and the optional `@azure/identity` peer. Do not publish
+packages without authorization.
+
 ## Mandatory cross-language parity
 
 Use https://docs.typesafe.ai/api/system-one as the wire contract. Every
@@ -50,10 +58,12 @@ Use https://docs.typesafe.ai/api/system-one as the wire contract. Every
   method; explicit API-key/credential selection chooses TypeSafe/Foundry routing.
 - Send required model, explicit per-call state, and correctly typed questions
   to `POST /v1/systemone` for TypeSafe with bearer API-key authentication.
+  Require HTTPS for TypeSafe API-key endpoints and Foundry endpoints in both SDKs.
   Foundry uses `/providers/microsoft/v1/systemone`, an Entra bearer token, and
   the deployment name in `model`. State is the content being
   evaluated, not a substitute for describing the available choices.
-- Support injected synchronous Azure credentials, including system/user-assigned
+- Support injected Azure credentials (synchronous in Python and asynchronous in
+  TypeScript), including system/user-assigned
   managed identity. Use the model-specific documented scope
   `https://cognitiveservices.azure.com/.default`, not generic Foundry scope.
   Require HTTPS; obtain a current token on every call through the Azure SDK's
@@ -77,7 +87,9 @@ Use https://docs.typesafe.ai/api/system-one as the wire contract. Every
   may be ignored. Never silently coerce invalid responses or invent defaults.
 - Preserve explicit input/authentication/API/transport/invalid-response failures.
   Never expose API keys, tokens, provider bodies, or request state in error messages.
-  Keep finite timeouts, no implicit retries, and no redirect credential forwarding.
+  In Python and TypeScript, `timeout` bounds HTTP requests, not the whole call;
+  Azure credential acquisition follows its provider's own timeout behavior.
+  Keep finite HTTP timeouts, no implicit retries, and no redirect credential forwarding.
 
 A feature, bug fix, or API-contract change must update **every implemented SDK**
 and corresponding tests/docs in the same change. Inventory implemented SDKs first;
@@ -86,6 +98,15 @@ APIs, error types, and resource-management patterns should remain idiomatic.
 When adding another SDK, port the current shared behavior and focused contract
 cases before marking it supported. Do not add a parity framework merely to
 enforce these instructions.
+
+## Synchronized SDK releases
+
+Every supported SDK package must use the same release version. A change or
+version bump in any one SDK must trigger a release of every supported SDK at
+that exact version. Plan and validate all packages together; do not publish
+one SDK independently. Recover interrupted releases using their original
+version and artifacts before assigning another version. Add new SDKs to the
+shared release process before marking them supported.
 
 ## Secrets
 

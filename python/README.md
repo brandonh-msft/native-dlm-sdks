@@ -201,7 +201,7 @@ Unknown future response fields are ignored; known fields are strictly validated.
 
 `url` is the **server base URL**, not the full operation URL. The client appends
 `/v1/systemone` for TypeSafe or `/providers/microsoft/v1/systemone` for Foundry,
-preserving any gateway base path. Use HTTPS in production.
+preserving any gateway base path. HTTPS is required for both providers.
 Embedded credentials, URL query strings, and fragments are rejected.
 For the API-key constructor, authentication uses `Authorization: Bearer <api_key>`.
 API keys must contain only printable non-space ASCII characters.
@@ -257,7 +257,7 @@ uv run --extra azure pyright
 uv build
 ```
 
-Tests use HTTPX's in-process transport and a localhost HTTP server. They require
+Tests use HTTPX's in-process transport. They require
 no API key and make no paid inference calls. They verify the documented wire
 contract, not the quality of a live model's decisions.
 `pytest` prints SDK coverage, writes `coverage.xml`, and fails below 80% coverage.

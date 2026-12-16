@@ -9,16 +9,19 @@ This repository houses language SDKs.
 | SDK | Package / import | Documentation |
 |---|---|---|
 | Python 3.13+ | `native-dlm` / `native_dlm` | [Usage and API](python/README.md) |
+| TypeScript / Node 20+ | `@brandonh-msft/native-dlm` | [Usage and API](typescript/README.md) |
+
+The TypeScript package is not yet published to GitHub Packages.
 
 Choices carry both a key and a description. Each call supplies the state to
 evaluate, and selection returns the original matching choice object rather
 than just its key. Boolean decisions and rubric-based scores fit directly into
-ordinary control flow. See the Python guide for examples and response metadata.
+ordinary control flow. See each SDK guide for examples and response metadata.
 
-Python supports both TypeSafe API keys and Microsoft Foundry with injected
-Azure credentials, including system/user-assigned managed identity.
-See [Foundry usage](python/README.md#microsoft-foundry-and-managed-identity).
-Both providers use the same decision contract.
+Both SDKs support TypeSafe API keys and Microsoft Foundry with injected Azure
+credentials, including system/user-assigned managed identity. See the
+[Python](python/README.md#microsoft-foundry-and-managed-identity) and
+[TypeScript](typescript/README.md#microsoft-foundry) Foundry guides.
 
 ## Development
 
@@ -35,17 +38,28 @@ uv run --directory python --extra azure pyright
 uv build --directory python
 ```
 
-Tests use fixtures and a localhost HTTP server, never credentials or paid
+Tests use offline transports and fixtures, never credentials or paid
 inference. Build artifacts go to `python/dist/`. The source package and tests
 live under `python/src/` and `python/tests/`.
 
-`Python CI` runs on PRs targeting `main` and pushes to `main`.
-Python checks run only when Python package or build inputs change. Unrelated docs
-and other SDKs complete the required `Python checks` status without running Python.
-The separate publishing workflow creates a patch-version tag, publishes to PyPI,
-and creates a GitHub Release only after relevant main-push CI passes. See the
-[first-time PyPI setup](docs/context/operations/python-publishing.md) for the
-required repository settings, package metadata and retry behavior.
+For TypeScript, install [pnpm](https://pnpm.io/) and run:
+
+```shell
+pnpm --dir typescript install --frozen-lockfile
+pnpm --dir typescript lint
+pnpm --dir typescript format
+pnpm --dir typescript typecheck
+pnpm --dir typescript coverage
+pnpm --dir typescript build
+```
+
+CI checks Node 20, 22, 24, and 26. Foundry needs Node 22 or later.
+Both SDKs release together at the same version. A Python-only or TypeScript-only
+release builds and publishes both packages after their CI checks pass. Publishing
+requires both registries to be configured and explicitly enabled. See the
+[PyPI setup](docs/context/operations/python-publishing.md) and
+[GitHub Packages setup](docs/context/operations/typescript-publishing.md)
+for permissions and recovery.
 
 ## Cross-language contract
 

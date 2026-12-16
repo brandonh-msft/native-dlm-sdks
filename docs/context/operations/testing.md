@@ -14,16 +14,37 @@ CI uploads the XML as `python-coverage-<version>` for each matrix job, including
 failed test runs when a report is available. Reports are retained for 14 days.
 Coverage measures `native_dlm`, not tests or release tooling.
 
+## TypeScript
+
+Run these commands from the repository root:
+
+```shell
+pnpm --dir typescript install --frozen-lockfile
+pnpm --dir typescript lint
+pnpm --dir typescript format
+pnpm --dir typescript typecheck
+pnpm --dir typescript coverage
+pnpm --dir typescript build
+python -m unittest discover -s .github/scripts -p "test_typescript_*.py"
+python -m unittest discover -s .github/scripts -p "test_synchronized_release.py"
+```
+
+The TypeScript coverage gate requires 80% in each reported category. Tests use
+mock responses and fake Azure credentials. CI tests Node 20,
+22, 24, and 26; Foundry tests require Node 22 or later. Release-helper tests
+mock GitHub and npm metadata and do not publish packages.
+
+## Python
+
 | Command | Scope |
 |---|---|
-| `uv run --directory python --extra azure pytest` | Offline contract/auth suite and localhost HTTP round trip |
+| `uv run --directory python --extra azure pytest` | Offline contract/auth suite |
 | `uv run --directory python --extra azure ruff check .` | Lint source/tests |
 | `uv run --directory python --extra azure ruff format --check .` | Formatting |
 | `uv run --directory python --extra azure pyright` | Strict static typing |
 | `uv build --directory python` | Source archive and wheel |
 
-The public library paths are tested with HTTPX MockTransport and a short-lived
-loopback server. The server is shut down/joined by its fixture. Status errors
+The public library paths are tested with HTTPX MockTransport. Status errors
 are not retried, redirects are not followed, and provider error bodies are not
 exposed in exception messages.
 
@@ -33,7 +54,7 @@ Wheel verification:
 uv run --isolated --no-project --with .\python\dist\native_dlm-0.1.0-py3-none-any.whl python -c "from pathlib import Path; import native_dlm; p=Path(native_dlm.__file__); assert 'site-packages' in str(p); assert (p.parent / 'py.typed').is_file()"
 ```
 
-Negative oracle validation: the localhost test's expected endpoint was changed
+Historical negative oracle validation: the former localhost test's expected endpoint was changed
 to `/intentionally-wrong-endpoint`; the test failed as expected, then the
 expectation was restored. Initial contract tests also failed before the
 implementation existed.

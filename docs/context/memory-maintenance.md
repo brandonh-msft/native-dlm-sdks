@@ -20,4 +20,6 @@ PyPI/version tags -> `operations/python-publishing.md` and
 `.github/scripts/python_release.py` and its tests. The Project, architecture,
 operations and eval indexes now point to this workflow. No new SDK component
 was added. Local proof is distinct from pending live publication/protection.
-The old SDK plans remain historical, not cleanup targets.
+The old SDK plans remain historical, not cleanup targets. The current shared
+release is in `.github/workflows/synchronized-publish.yml` and
+`.github/scripts/synchronized_release.py`.

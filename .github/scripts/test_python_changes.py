@@ -13,16 +13,23 @@ import python_changes as changes
         ".gitignore",
         "LICENSE",
         ".github/workflows/python-ci.yml",
-        ".github/workflows/python-publish.yml",
+        ".github/workflows/synchronized-publish.yml",
         ".github/scripts/python_changes.py",
         ".github/scripts/python_release.py",
         ".github/scripts/test_python_changes.py",
         ".github/scripts/test_python_release.py",
+        ".github/scripts/synchronized_release.py",
+        ".github/scripts/test_synchronized_release.py",
+        ".github/scripts/typescript_changes.py",
+        ".github/scripts/typescript_release.py",
+        ".github/scripts/test_typescript_release.py",
+        ".github/scripts/test_typescript_changes.py",
         ".github/scripts/pyrightconfig.json",
         ".github/scripts/ruff.toml",
         "python/src/native_dlm/client.py",
         "python/tests/test_client.py",
         "python/pyproject.toml",
+        ".github/workflows/python-publish.yml",
         "python/uv.lock",
         "python/.python-version",
         "python/LICENSE",
@@ -34,18 +41,53 @@ def test_python_build_and_validation_inputs_require_checks(path: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "path",
+    [
+        "python/src/native_dlm/client.py",
+        "python/tests/test_client.py",
+        "python/pyproject.toml",
+        ".editorconfig",
+        ".gitignore",
+        "LICENSE",
+        ".github/workflows/python-ci.yml",
+        ".github/workflows/python-publish.yml",
+        ".github/scripts/python_changes.py",
+        ".github/scripts/python_release.py",
+        ".github/scripts/test_python_changes.py",
+        ".github/scripts/test_python_release.py",
+        ".github/scripts/pyrightconfig.json",
+        ".github/scripts/ruff.toml",
+        ".github/scripts/synchronized_release.py",
+        ".github/workflows/synchronized-publish.yml",
+        ".github/scripts/release_changes.py",
+    ],
+)
+def test_python_distribution_changes_are_release_eligible(path: str) -> None:
+    assert changes.release_eligible([path])
+
+
+def test_unrelated_documentation_does_not_release_python() -> None:
+    assert not changes.release_eligible(["README.md"])
+
+
+@pytest.mark.parametrize(
     "paths",
     [
         [],
         ["README.md", "docs/context/operations/testing.md"],
         ["dotnet/src/Client.cs", "dotnet/README.md"],
-        ["typescript/package.json", "typescript/src/client.ts"],
         [".github/workflows/dotnet-ci.yml", ".github/dependabot.yml"],
         ["python-not-an-sdk/README.md"],
     ],
 )
 def test_unrelated_sdk_and_documentation_changes_skip_python(paths: list[str]) -> None:
     assert not changes.affects_python(paths)
+
+
+def test_typescript_release_inputs_run_python_matrix_without_python_eligibility() -> None:
+    paths = ["typescript/package.json"]
+    assert changes.affects_python(paths)
+    assert not changes.release_eligible(paths)
 
 
 def test_full_diff_is_not_truncated_and_handles_deleted_or_renamed_paths() -> None:
@@ -64,7 +106,7 @@ def test_nul_delimited_paths_cannot_hide_a_python_change(
     with io.TextIOWrapper(io.BytesIO(b"docs/a\npython/fake.py\0python/README.md\0")) as stdin:
         monkeypatch.setattr("sys.stdin", stdin)
         changes.main()
-    assert output.read_text() == "python=true\n"
+    assert output.read_text() == "python=true\nrelease=true\n"
 
 
 def test_unrelated_diff_outputs_explicit_false(
@@ -75,4 +117,4 @@ def test_unrelated_diff_outputs_explicit_false(
     with io.TextIOWrapper(io.BytesIO(b"docs/guide.md\0dotnet/src/Client.cs\0")) as stdin:
         monkeypatch.setattr("sys.stdin", stdin)
         changes.main()
-    assert output.read_text() == "python=false\n"
+    assert output.read_text() == "python=false\nrelease=false\n"
