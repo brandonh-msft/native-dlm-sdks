@@ -382,7 +382,7 @@ def list_ci_runs(repo: str, workflow_path: str, source: str) -> list[dict[str, A
     result: list[dict[str, Any]] = []
     for page in range(1, 11):
         response = github(
-            f"repos/{repo}/actions/workflows/{workflow_path}/runs"
+            f"repos/{repo}/actions/workflows/{Path(workflow_path).name}/runs"
             f"?head_sha={source}&event=push&branch=main&per_page=100&page={page}"
         )
         require(isinstance(response, dict), "Invalid SDK CI run inventory.")
@@ -796,14 +796,13 @@ def manifest(directory: Path) -> None:
     source = os.environ["SOURCE_SHA"]
     assigned = os.environ["RELEASE_VERSION"]
     artifact_run = int(os.environ["GITHUB_RUN_ID"])
-    attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
     receipt: dict[str, Any] = {
         "schema": 1,
         "project": PROJECT,
         "version": assigned,
         "source": source,
         "artifact_run": artifact_run,
-        "artifact": artifact_name(source, artifact_run, attempt),
+        "artifact": os.environ["ARTIFACT_NAME"],
         "ci_runs": {
             "python": {
                 "id": int(os.environ["PYTHON_CI_RUN_ID"]),
@@ -858,13 +857,8 @@ def reserve(repo: str, run: dict[str, Any], receipt: dict[str, Any]) -> None:
         return
     require(
         receipt["artifact_run"] == int(os.environ["GITHUB_RUN_ID"])
-        and receipt["artifact"]
-        == artifact_name(
-            receipt["source"],
-            int(os.environ["GITHUB_RUN_ID"]),
-            int(os.environ["GITHUB_RUN_ATTEMPT"]),
-        ),
-        "Artifact is from another run or attempt.",
+        and receipt["artifact"] == os.environ["ARTIFACT_NAME"],
+        "Artifact does not match the planned identity.",
     )
     tag_object_value = github(
         f"repos/{repo}/git/tags",
