@@ -266,9 +266,7 @@ class SynchronizedReleaseTests(unittest.TestCase):
             )[0]
             for required in release.PACKAGES:
                 self.assertIn(f"needs.verify-{required}.result == 'success'", job)
-        dotnet_job = workflow.split("\n  publish-dotnet:", 1)[1].split(
-            "\n  verify-dotnet:", 1
-        )[0]
+        dotnet_job = workflow.split("\n  publish-dotnet:", 1)[1].split("\n  verify-dotnet:", 1)[0]
         self.assertIn("needs.verify-dotnet.outputs.present == 'true'", dotnet_job)
         verify_dotnet = workflow.split("\n  verify-dotnet:", 1)[1].split(
             "\n  verify-typescript:", 1

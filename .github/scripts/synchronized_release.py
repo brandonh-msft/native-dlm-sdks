@@ -1046,6 +1046,14 @@ def read_receipt(directory: Path) -> dict[str, Any]:
     return receipt
 
 
+def verify_package(receipt: dict[str, Any], package: str) -> None:
+    complete = remote_package(receipt, package)
+    values = {"published": str(complete).lower()}
+    if package == "dotnet":
+        values["present"] = str(package in receipt["packages"]).lower()
+    output(values)
+
+
 def main() -> None:
     command = sys.argv[1]
     if command == "manifest":
@@ -1100,12 +1108,7 @@ def main() -> None:
     current = next((item for item in records(repo) if item == receipt), None)
     require(current is not None, "Artifact has no matching synchronized immutable tag.")
     if command in {f"verify-{package}" for package in PACKAGES}:
-        package = command.removeprefix("verify-")
-        complete = remote_package(receipt, package)
-        values = {"published": str(complete).lower()}
-        if package == "dotnet":
-            values["present"] = str(package in receipt["packages"]).lower()
-        output(values)
+        verify_package(receipt, command.removeprefix("verify-"))
         return
     if command in {f"complete-{package}" for package in PACKAGES}:
         wait_for_package(receipt, command.removeprefix("complete-"))
