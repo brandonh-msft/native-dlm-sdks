@@ -86,7 +86,14 @@ class SynchronizedReleaseTests(unittest.TestCase):
         with (
             patch.object(release, "plan", return_value=chosen),
             patch.object(release, "github", side_effect=[{"sha": "c" * 40}, {}]) as github,
-            patch.dict(os.environ, {"GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2"}),
+            patch.dict(
+                os.environ,
+                {
+                    "GITHUB_RUN_ID": "123",
+                    "GITHUB_RUN_ATTEMPT": "2",
+                    "ARTIFACT_NAME": second["artifact"],
+                },
+            ),
         ):
             release.reserve("owner/repo", {"head_sha": SOURCE}, receipt)
         self.assertEqual(github.call_count, 2)
@@ -94,11 +101,41 @@ class SynchronizedReleaseTests(unittest.TestCase):
         with (
             patch.object(release, "plan", return_value=chosen),
             patch.object(release, "github") as github,
-            patch.dict(os.environ, {"GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2"}),
+            patch.dict(
+                os.environ,
+                {
+                    "GITHUB_RUN_ID": "123",
+                    "GITHUB_RUN_ATTEMPT": "2",
+                    "ARTIFACT_NAME": second["artifact"],
+                },
+            ),
             self.assertRaises(release.ReleaseError),
         ):
             release.reserve("owner/repo", {"head_sha": SOURCE}, receipt)
         github.assert_not_called()
+
+    def test_failed_build_rerun_reserves_original_planned_artifact(self) -> None:
+        receipt = synced_receipt()
+        chosen = {
+            "version": receipt["version"],
+            "source": SOURCE,
+            "ci_runs": receipt["ci_runs"],
+            "packages": {name: {"version": receipt["version"]} for name in release.PACKAGES},
+        }
+        with (
+            patch.object(release, "plan", return_value=chosen),
+            patch.object(release, "github", side_effect=[{"sha": "c" * 40}, {}]) as github,
+            patch.dict(
+                os.environ,
+                {
+                    "GITHUB_RUN_ID": "123",
+                    "GITHUB_RUN_ATTEMPT": "2",
+                    "ARTIFACT_NAME": receipt["artifact"],
+                },
+            ),
+        ):
+            release.reserve("owner/repo", {"head_sha": SOURCE}, receipt)
+        self.assertEqual(json.loads(github.call_args_list[0].args[1]["message"]), receipt)
 
     def test_tagged_retry_keeps_original_artifact_name_and_run(self) -> None:
         for artifact in (
@@ -664,6 +701,7 @@ class SynchronizedReleaseTests(unittest.TestCase):
         self.assertIn("packages: write", workflow)
         self.assertIn("https://npm.pkg.github.com", workflow)
         self.assertIn("NODE_AUTH_TOKEN: ${{ github.token }}", workflow)
+        self.assertEqual(workflow.count("ARTIFACT_NAME: ${{ needs.plan.outputs.artifact }}"), 2)
         self.assertIn("brandonh-msft-native-dlm-$PACKAGE.tgz", workflow)
         self.assertIn("name: Verify the shared release record and GitHub Packages state", workflow)
         self.assertNotIn("registry.npmjs.org", workflow)
@@ -701,7 +739,7 @@ class SynchronizedReleaseTests(unittest.TestCase):
             (directory / "python" / "native_dlm-0.1.1.tar.gz").write_bytes(b"sdist")
             (directory / "python" / ".gitignore").write_text("*", encoding="utf-8")
             (directory / "typescript" / "brandonh-msft-native-dlm-0.1.1.tgz").write_bytes(b"npm")
-            for attempt in ("1", "2"):
+            for attempt, planned_attempt in (("1", "1"), ("2", "2"), ("2", "1")):
                 with patch.dict(
                     os.environ,
                     {
@@ -709,6 +747,7 @@ class SynchronizedReleaseTests(unittest.TestCase):
                         "RELEASE_VERSION": "0.1.1",
                         "GITHUB_RUN_ID": "123",
                         "GITHUB_RUN_ATTEMPT": attempt,
+                        "ARTIFACT_NAME": f"synchronized-release-{SOURCE}-123-{planned_attempt}",
                         "PYTHON_CI_RUN_ID": "100",
                         "PYTHON_CI_RUN_ATTEMPT": "1",
                         "TYPESCRIPT_CI_RUN_ID": "200",
@@ -717,7 +756,9 @@ class SynchronizedReleaseTests(unittest.TestCase):
                 ):
                     release.manifest(directory)
                 record = json.loads((directory / "release.json").read_text(encoding="utf-8"))
-                self.assertEqual(record["artifact"], f"synchronized-release-{SOURCE}-123-{attempt}")
+                self.assertEqual(
+                    record["artifact"], f"synchronized-release-{SOURCE}-123-{planned_attempt}"
+                )
                 self.assertNotIn(".gitignore", record["packages"]["python"]["files"])
                 self.assertEqual(
                     record["packages"]["typescript"]["name"], "@brandonh-msft/native-dlm"
