@@ -157,9 +157,8 @@ class SynchronizedReleaseTests(unittest.TestCase):
                 self.assertEqual([call.args[0] for call in sleep.call_args_list], delays)
 
     def test_planner_reads_each_tested_manifest_bump_and_assigns_both_packages(self) -> None:
-        root = Path(__file__).parent.parent.parent
-        python_text = (root / "python" / "pyproject.toml").read_text(encoding="utf-8")
-        typescript_text = (root / "typescript" / "package.json").read_text(encoding="utf-8")
+        python_text = '[project]\nname = "native-dlm"\nversion = "0.1.0"\n'
+        typescript_text = json.dumps({"name": "@brandonh-msft/native-dlm", "version": "0.1.0"})
         for changed in ("python", "typescript"):
             py_manifest = python_text
             ts_manifest = typescript_text
@@ -231,6 +230,17 @@ class SynchronizedReleaseTests(unittest.TestCase):
             values = output.call_args.args[0]
             self.assertEqual(values["version"], "0.1.7")
             self.assertEqual(values[f"{changed}_source_version"], "0.1.7")
+
+    def test_list_ci_runs_uses_workflow_filename(self) -> None:
+        with patch.object(release, "github", return_value={"workflow_runs": []}) as github:
+            self.assertEqual(
+                release.list_ci_runs("owner/repo", ".github/workflows/python-ci.yml", SOURCE),
+                [],
+            )
+        github.assert_called_once_with(
+            f"repos/owner/repo/actions/workflows/python-ci.yml/runs"
+            f"?head_sha={SOURCE}&event=push&branch=main&per_page=100&page=1"
+        )
 
     def test_explicit_bumps_reject_conflict_downgrade_and_existing_version(self) -> None:
         cases = [

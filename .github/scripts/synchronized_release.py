@@ -382,7 +382,7 @@ def list_ci_runs(repo: str, workflow_path: str, source: str) -> list[dict[str, A
     result: list[dict[str, Any]] = []
     for page in range(1, 11):
         response = github(
-            f"repos/{repo}/actions/workflows/{workflow_path}/runs"
+            f"repos/{repo}/actions/workflows/{Path(workflow_path).name}/runs"
             f"?head_sha={source}&event=push&branch=main&per_page=100&page={page}"
         )
         require(isinstance(response, dict), "Invalid SDK CI run inventory.")
