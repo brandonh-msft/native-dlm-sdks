@@ -19,7 +19,7 @@ For TypeScript, see [usage](../../typescript/README.md).
 
 ## How To Test
 
-Use `uv run --directory python --extra azure pytest` for offline contract/auth/localhost tests.
+Use `uv run --directory python --extra azure pytest` for offline contract/auth tests.
 See [testing](operations/testing.md) for all root commands and wheel proof.
 Run `pnpm --dir typescript coverage` for TypeScript offline tests.
 

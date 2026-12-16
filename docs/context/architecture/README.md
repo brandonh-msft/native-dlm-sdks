@@ -38,12 +38,11 @@ Client request validation errors omit rejected values and exception chains.
 Both backends share one constructor; no lowercase alias or provider factory is public.
 
 Server base paths retain their raw URL encoding when appending `/v1/systemone`.
-HTTPS is required with token providers. API-key HTTP remains available for localhost
-tests and explicitly configured gateways. Context management or `close()`
+HTTPS is required for both providers. Context management or `close()`
 releases resources. Failures are exceptions, not default decisions.
 
 Tests live in `python/tests/test_client.py` (wire/decision semantics) and
-`python/tests/test_http.py` (real localhost HTTP and failure/lifecycle behavior).
+`python/tests/test_http.py` (HTTP transport and failure/lifecycle behavior).
 `python/tests/test_azure.py` covers Foundry routing/auth/refresh and credential ownership offline.
 The `py.typed` marker ships in the wheel. A developer-local `uv.lock` is ignored
 so personal index/mirror configuration does not become this library's policy.
@@ -58,6 +57,6 @@ trust boundary, immutable tag records and retry handling.
 methods and the Fetch API. A choice result retains the original object. An
 optional Azure Identity peer provides cached tokens for Foundry calls. The
 client rejects redirects and does not retry decisions. Offline tests cover the
-wire format, credential handling, validation, and local HTTP behavior.
+wire format, credential handling, validation, and HTTP behavior.
 See [TypeScript CI and publishing](../operations/typescript-publishing.md) for
 the release gate and npm setup.

@@ -58,6 +58,7 @@ Use https://docs.typesafe.ai/api/system-one as the wire contract. Every
   method; explicit API-key/credential selection chooses TypeSafe/Foundry routing.
 - Send required model, explicit per-call state, and correctly typed questions
   to `POST /v1/systemone` for TypeSafe with bearer API-key authentication.
+  Require HTTPS for TypeSafe API-key endpoints and Foundry endpoints in both SDKs.
   Foundry uses `/providers/microsoft/v1/systemone`, an Entra bearer token, and
   the deployment name in `model`. State is the content being
   evaluated, not a substitute for describing the available choices.
@@ -86,7 +87,9 @@ Use https://docs.typesafe.ai/api/system-one as the wire contract. Every
   may be ignored. Never silently coerce invalid responses or invent defaults.
 - Preserve explicit input/authentication/API/transport/invalid-response failures.
   Never expose API keys, tokens, provider bodies, or request state in error messages.
-  Keep finite timeouts, no implicit retries, and no redirect credential forwarding.
+  In Python and TypeScript, `timeout` bounds HTTP requests, not the whole call;
+  Azure credential acquisition follows its provider's own timeout behavior.
+  Keep finite HTTP timeouts, no implicit retries, and no redirect credential forwarding.
 
 A feature, bug fix, or API-contract change must update **every implemented SDK**
 and corresponding tests/docs in the same change. Inventory implemented SDKs first;

@@ -1,10 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { createServer } from "node:http";
-import { once } from "node:events";
 import {
   APIError,
   AuthenticationError,
   Decider,
+  DecisionError,
   InvalidResponseError,
   TransportError,
 } from "./index.js";
@@ -20,6 +19,16 @@ const noul = { type: "noul", noul: 0.5 };
 const supportsAzure = Number(process.versions.node.split(".")[0]) >= 22;
 
 describe("Decider", () => {
+  it("gives exported errors their class names", () => {
+    expect(new DecisionError("failure").name).toBe("DecisionError");
+    expect(new AuthenticationError("failure").name).toBe("AuthenticationError");
+    expect(new TransportError("failure").name).toBe("TransportError");
+    expect(new InvalidResponseError("failure").name).toBe(
+      "InvalidResponseError",
+    );
+    expect(new APIError(500).name).toBe("APIError");
+  });
+
   it("sends choice descriptions and returns the original option and metadata", async () => {
     const fetch = vi.fn(
       async (_url: string | URL | Request, init?: RequestInit) => {
@@ -63,7 +72,10 @@ describe("Decider", () => {
     );
     expect(result.choice).toBe(options[1]);
     expect(result.answer.choice).toBe("b");
-    expect(result.usage.input_tokens).toBe(10);
+    expect(result).toMatchObject({
+      model: "actual",
+      usage: { input_tokens: 10, output_tokens: 1 },
+    });
   });
 
   it("uses an inclusive threshold and returns the raw probability", async () => {
@@ -76,9 +88,11 @@ describe("Decider", () => {
     expect(await client.decide("Yes?", { state: "", threshold: 0.6 })).toBe(
       false,
     );
-    expect((await client.decideResult("Yes?", { state: [] })).answer.noul).toBe(
-      0.5,
-    );
+    expect(await client.decideResult("Yes?", { state: [] })).toMatchObject({
+      model: "actual",
+      usage: { input_tokens: 10, output_tokens: 1 },
+      answer: { noul: 0.5 },
+    });
   });
 
   it("keeps the validated authentication settings when options change", async () => {
@@ -114,6 +128,15 @@ describe("Decider", () => {
     expect(
       await client.score("Rate", ["low", "mid", "high"], { state: "text" }),
     ).toBe(1.7);
+    expect(
+      await client.scoreResult("Rate", ["low", "mid", "high"], {
+        state: "text",
+      }),
+    ).toMatchObject({
+      model: "actual",
+      usage: { input_tokens: 10, output_tokens: 1 },
+      answer: { score: 1.7 },
+    });
     await expect(
       client.score("Rate", ["other", "mid", "high"], { state: "text" }),
     ).rejects.toBeInstanceOf(InvalidResponseError);
@@ -320,32 +343,24 @@ describe("Decider", () => {
     );
   });
 
-  it("uses the real HTTP transport without forwarding redirects", async () => {
-    let calls = 0;
-    const server = createServer((request, res) => {
-      calls += 1;
-      expect(request.url).toBe("/v1/systemone");
-      expect(request.headers.authorization).toBe("Bearer key");
-      res.writeHead(307, { Location: "http://127.0.0.1:1/" });
-      res.end();
+  it("does not follow redirects or forward credentials", async () => {
+    const fetch = vi.fn(
+      async (_url: string | URL | Request, init?: RequestInit) => {
+        expect(init?.redirect).toBe("manual");
+        return new Response(null, {
+          status: 307,
+          headers: { Location: "https://other.example.test" },
+        });
+      },
+    );
+    const client = new Decider("https://example.test", "model", {
+      apiKey: "key",
+      fetch,
     });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    try {
-      const address = server.address();
-      if (!address || typeof address === "string")
-        throw new Error("Missing test address");
-      const client = new Decider(`http://127.0.0.1:${address.port}`, "model", {
-        apiKey: "key",
-      });
-      await expect(client.decide("?", { state: "" })).rejects.toMatchObject({
-        statusCode: 307,
-      });
-      expect(calls).toBe(1);
-    } finally {
-      server.close();
-      await once(server, "close");
-    }
+    await expect(client.decide("?", { state: "" })).rejects.toMatchObject({
+      statusCode: 307,
+    });
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -383,6 +398,7 @@ describe("Decider", () => {
       "https://user:pass@example.test",
       "https://example.test?key=secret",
       "file:///test",
+      "http://example.test",
       "example.test",
     ]) {
       expect(() => new Decider(url, "model", { apiKey: "key" })).toThrow();
@@ -392,7 +408,7 @@ describe("Decider", () => {
         () => new Decider("https://example.test", "model", { apiKey }),
       ).toThrow();
     }
-    for (const timeout of [0, -1, NaN, Infinity]) {
+    for (const timeout of [0, -1, NaN, Infinity, 2_147_483_647.1]) {
       expect(
         () =>
           new Decider("https://example.test", "model", {
@@ -411,6 +427,27 @@ describe("Decider", () => {
     ).toThrow();
   });
 
+  it.each([
+    [0.1, 1],
+    [1.5, 2],
+    [2_147_483_646.5, 2_147_483_647],
+  ])("rounds a %s ms timeout up to %s ms", async (timeout, expected) => {
+    const timeoutSignal = vi.spyOn(AbortSignal, "timeout");
+    try {
+      const fetch = vi.fn(async () => response(noul));
+      const client = new Decider("https://example.test", "model", {
+        apiKey: "key",
+        timeout,
+        fetch,
+      });
+      await expect(client.decide("?", { state: "" })).resolves.toBe(true);
+      expect(timeoutSignal).toHaveBeenCalledWith(expected);
+      expect(fetch).toHaveBeenCalledOnce();
+    } finally {
+      timeoutSignal.mockRestore();
+    }
+  });
+
   it("rejects sparse or non-JSON rubric levels", async () => {
     const fetch = vi.fn(async () => response(noul));
     const client = new Decider("https://example.test", "model", {
@@ -424,5 +461,298 @@ describe("Decider", () => {
       client.score("?", [{ value: Infinity }], { state: "" }),
     ).rejects.toThrow("criteria");
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("serializes the validated state snapshot without getters or inherited toJSON", async () => {
+    class SpecialArray extends Array<string> {
+      toJSON() {
+        throw new Error("must not be called");
+      }
+    }
+    const getter = vi.fn(() => "changed");
+    const state = new Proxy({ nested: "original" }, { get: getter });
+    const bodies: unknown[] = [];
+    const fetch = vi.fn(
+      async (_url: string | URL | Request, init?: RequestInit) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return response(noul);
+      },
+    );
+    const client = new Decider("https://example.test", "model", {
+      apiKey: "key",
+      fetch,
+    });
+    await client.decide("?", { state: new SpecialArray("safe") });
+    await client.decide("?", { state });
+    expect(bodies).toMatchObject([
+      { state: ["safe"] },
+      { state: { nested: "original" } },
+    ]);
+    expect(getter).not.toHaveBeenCalled();
+  });
+
+  it.each(["key", "description"] as const)(
+    "rejects a selected choice whose %s changes during the request",
+    async (field) => {
+      const option = { key: "a", description: "original" };
+      const client = new Decider("https://example.test", "model", {
+        apiKey: "key",
+        fetch: async () => {
+          option[field] = "changed";
+          return response({
+            type: "choice",
+            choice: "a",
+            confidence: 1,
+            probabilities: { a: 1 },
+          });
+        },
+      });
+      await expect(client.choose("?", [option], { state: "" })).rejects.toThrow(
+        "Selected choice changed",
+      );
+    },
+  );
+
+  it("does not invoke Array.prototype.toJSON for state or score criteria", async () => {
+    const original = Object.getOwnPropertyDescriptor(Array.prototype, "toJSON");
+    const toJSON = vi.fn(() => "transformed");
+    const bodies: unknown[] = [];
+    const scoreResponse = new Response(
+      JSON.stringify(
+        envelope({
+          type: "score",
+          score: 0,
+          confidence: 1,
+          legend: { "0": ["only"] },
+          probabilities: { "0": 1 },
+        }),
+      ),
+    );
+    const client = new Decider("https://example.test", "model", {
+      apiKey: "key",
+      fetch: async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return bodies.length === 2 ? scoreResponse : response(noul);
+      },
+    });
+    try {
+      Object.defineProperty(Array.prototype, "toJSON", {
+        configurable: true,
+        value: toJSON,
+      });
+      await client.decide("?", { state: { nested: [["safe"]] } });
+      const result = await client.scoreResult("?", [["only"]], {
+        state: ["safe"],
+      });
+      await client.decide("?", { state: result.answer.legend });
+    } finally {
+      if (original) Object.defineProperty(Array.prototype, "toJSON", original);
+      else Reflect.deleteProperty(Array.prototype, "toJSON");
+    }
+    expect(toJSON).not.toHaveBeenCalled();
+    expect(bodies).toMatchObject([
+      { state: { nested: [["safe"]] } },
+      {
+        state: ["safe"],
+        questions: { decision: { criteria: [["only"]] } },
+      },
+      { state: { "0": ["only"] } },
+    ]);
+  });
+
+  it("aborts a pending request at the configured timeout", async () => {
+    const fetch = vi.fn(
+      (_url: string | URL | Request, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(new Error("abort")),
+          );
+        }),
+    );
+    const client = new Decider("https://example.test", "model", {
+      apiKey: "key",
+      timeout: 20,
+      fetch,
+    });
+    await expect(client.decide("?", { state: "" })).rejects.toBeInstanceOf(
+      TransportError,
+    );
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it.skipIf(!supportsAzure).each([false, true])(
+    "starts the HTTP timeout after credential acquisition (failure: %s)",
+    async (failure) => {
+      const timeoutSignal = vi.spyOn(AbortSignal, "timeout");
+      try {
+        const credential = {
+          getToken: vi.fn(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 30));
+            expect(timeoutSignal).not.toHaveBeenCalled();
+            if (failure) throw new Error("private credential error");
+            return {
+              token: "azure-token",
+              expiresOnTimestamp: Date.now() + 3_600_000,
+            };
+          }),
+        };
+        const fetch = vi.fn(
+          async (_url: string | URL | Request, init?: RequestInit) => {
+            expect(init?.signal?.aborted).toBe(false);
+            return response(noul);
+          },
+        );
+        const client = new Decider("https://example.test", "model", {
+          credential,
+          fetch,
+          timeout: 10,
+        });
+        if (failure) {
+          await expect(
+            client.decide("?", { state: "" }),
+          ).rejects.toBeInstanceOf(AuthenticationError);
+          expect(fetch).not.toHaveBeenCalled();
+          expect(timeoutSignal).not.toHaveBeenCalled();
+        } else {
+          await expect(client.decide("?", { state: "" })).resolves.toBe(true);
+          expect(fetch).toHaveBeenCalledOnce();
+          expect(timeoutSignal).toHaveBeenCalledExactlyOnceWith(10);
+        }
+        expect(credential.getToken).toHaveBeenCalledOnce();
+      } finally {
+        timeoutSignal.mockRestore();
+      }
+    },
+  );
+
+  it("cancels error bodies and never retries 5xx or transport failures", async () => {
+    const cancel = vi.fn();
+    const fetch = vi.fn(
+      async () => new Response(new ReadableStream({ cancel }), { status: 503 }),
+    );
+    const client = new Decider("https://example.test", "model", {
+      apiKey: "key",
+      fetch,
+    });
+    await expect(client.decide("?", { state: "" })).rejects.toMatchObject({
+      name: "APIError",
+      statusCode: 503,
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledOnce();
+    const brokenFetch = vi.fn(async () => {
+      throw new Error("private");
+    });
+    const broken = new Decider("https://example.test", "model", {
+      apiKey: "key",
+      fetch: brokenFetch,
+    });
+    await expect(broken.decide("?", { state: "" })).rejects.toBeInstanceOf(
+      TransportError,
+    );
+    expect(brokenFetch).toHaveBeenCalledOnce();
+  });
+
+  it("preserves HTTP status with a sanitized cause when body cancellation fails", async () => {
+    const cancel = vi.fn(async () => {
+      throw new Error("private provider body");
+    });
+    const client = new Decider("https://example.test", "model", {
+      apiKey: "key",
+      fetch: async () =>
+        new Response(new ReadableStream({ cancel }), { status: 503 }),
+    });
+    const operation = client.decide("?", { state: "" });
+    await expect(operation).rejects.toBeInstanceOf(APIError);
+    await expect(operation).rejects.toMatchObject({
+      statusCode: 503,
+      cause: {
+        name: "TransportError",
+        message: "System One response body could not be canceled",
+      },
+    });
+    await expect(operation).rejects.not.toHaveProperty("cause.cause");
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it.each(["pending", "late rejection", "already aborted"])(
+    "bounds body cancellation by the HTTP deadline (%s)",
+    async (mode) => {
+      let rejectCancellation!: (error: Error) => void;
+      const cancel = vi.fn(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectCancellation = reject;
+          }),
+      );
+      const fetch = vi.fn(async () => {
+        if (mode === "already aborted")
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        return new Response(new ReadableStream({ cancel }), { status: 503 });
+      });
+      const client = new Decider("https://example.test", "model", {
+        apiKey: "key",
+        fetch,
+        timeout: 20,
+      });
+      const operation = client.decide("?", { state: "" });
+      await expect(operation).rejects.toBeInstanceOf(APIError);
+      await expect(operation).rejects.toMatchObject({
+        statusCode: 503,
+        cause: {
+          name: "TransportError",
+          message: "System One response body could not be canceled",
+        },
+      });
+      await expect(operation).rejects.not.toHaveProperty("cause.cause");
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(fetch).toHaveBeenCalledOnce();
+      if (mode === "late rejection") {
+        rejectCancellation(new Error("private provider body"));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    },
+  );
+
+  it("sends score levels in order and enforces the rubric size", async () => {
+    const fetch = vi.fn(
+      async (_url: string | URL | Request, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        const levels: string[] = body.questions.decision.criteria;
+        return response({
+          type: "score",
+          score: 0,
+          confidence: 1,
+          legend: Object.fromEntries(
+            levels.map((level, i) => [String(i), level]),
+          ),
+          probabilities: Object.fromEntries(
+            levels.map((_, i) => [String(i), i === 0 ? 1 : 0]),
+          ),
+        });
+      },
+    );
+    const client = new Decider("https://example.test", "model", {
+      apiKey: "key",
+      fetch,
+    });
+    const ten = Array.from({ length: 10 }, (_, i) => `level-${i}`);
+    await client.score("?", ["only"], { state: "" });
+    await client.score("?", ten, { state: "" });
+    expect(
+      JSON.parse(String(fetch.mock.calls[0]?.[1]?.body)).questions.decision
+        .criteria,
+    ).toEqual(["only"]);
+    expect(
+      JSON.parse(String(fetch.mock.calls[1]?.[1]?.body)).questions.decision
+        .criteria,
+    ).toEqual(ten);
+    await expect(client.score("?", [], { state: "" })).rejects.toThrow(
+      "criteria",
+    );
+    await expect(
+      client.score("?", [...ten, "extra"], { state: "" }),
+    ).rejects.toThrow("criteria");
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 });

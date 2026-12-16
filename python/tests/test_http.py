@@ -1,9 +1,7 @@
 import builtins
 import json
-import threading
 import traceback
-from collections.abc import Iterator, Mapping, Sequence
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections.abc import Mapping, Sequence
 from types import ModuleType
 from typing import TYPE_CHECKING, cast
 
@@ -50,49 +48,32 @@ def test_missing_azure_dependency_guidance(
         assert caught.value.__suppress_context__
 
 
-@pytest.fixture
-def local_server() -> Iterator[tuple[str, list[dict[str, object]]]]:
+def test_https_inline_decision() -> None:
     received: list[dict[str, object]] = []
 
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:  # noqa: N802
-            length = int(self.headers["Content-Length"])
-            received.append(
-                {
-                    "path": self.path,
-                    "authorization": self.headers["Authorization"],
-                    "body": json.loads(self.rfile.read(length)),
-                }
-            )
-            body = json.dumps(
-                {
-                    "model": "actual-model",
-                    "answers": {"decision": {"type": "noul", "noul": 0.98}},
-                    "usage": {"input_tokens": 120, "output_tokens": 12},
-                }
-            ).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+    def handle(request: httpx.Request) -> httpx.Response:
+        received.append(
+            {
+                "path": request.url.path,
+                "authorization": request.headers["Authorization"],
+                "body": json.loads(request.content),
+            }
+        )
+        return httpx.Response(
+            200,
+            json={
+                "model": "actual-model",
+                "answers": {"decision": {"type": "noul", "noul": 0.98}},
+                "usage": {"input_tokens": 120, "output_tokens": 12},
+            },
+        )
 
-        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
-            pass
-
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            yield f"http://127.0.0.1:{server.server_port}", received
-        finally:
-            server.shutdown()
-            thread.join(timeout=5)
-
-
-def test_real_http_inline_decision(local_server: tuple[str, list[dict[str, object]]]) -> None:
-    url, received = local_server
-    with Decider(url, "jev-latest", api_key="test-key") as d:
+    with Decider(
+        "https://example.test",
+        "jev-latest",
+        api_key="test-key",
+        transport=httpx.MockTransport(handle),
+    ) as d:
         assert d.decide("Is this billing?", state={"message": "charged twice"}) is True
     assert received == [
         {
@@ -182,6 +163,7 @@ def test_malformed_envelopes(body: bytes) -> None:
     "url",
     [
         "file:///tmp/api",
+        "http://example.test",
         "example.test",
         "https://user:password@example.test",
         "https://example.test?api_key=secret",

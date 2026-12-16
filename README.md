@@ -38,7 +38,7 @@ uv run --directory python --extra azure pyright
 uv build --directory python
 ```
 
-Tests use fixtures and a localhost HTTP server, never credentials or paid
+Tests use offline transports and fixtures, never credentials or paid
 inference. Build artifacts go to `python/dist/`. The source package and tests
 live under `python/src/` and `python/tests/`.
 

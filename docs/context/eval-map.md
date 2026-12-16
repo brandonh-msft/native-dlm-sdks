@@ -26,14 +26,14 @@ See [testing commands](operations/testing.md).
 ## Scaffolding Decisions
 
 Contract tests predated implementation and failed on its missing import.
-The local HTTP test exercises the public client, bearer header, endpoint,
-request JSON and native bool result over an actual socket.
+The HTTPS mock-transport test exercises the public client, bearer header,
+endpoint, request JSON and native bool result without a network connection.
 
 smoke-eval-validation:
 - pass-command: `uv run --directory python pytest`
 - pass-result: exit 0, 85 tests passed, including original-object and URL regressions
 - negative-check: expected endpoint replaced with `/intentionally-wrong-endpoint`
-- negative-command (before relocation): `uv run pytest tests\test_http.py::test_real_http_inline_decision -q`
+- negative-command (historical localhost test): `uv run pytest tests\test_http.py::test_real_http_inline_decision -q`
 - negative-result: failed-as-expected, exit 1
 - reverted: yes, restored `/v1/systemone` immediately afterward
 

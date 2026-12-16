@@ -58,13 +58,21 @@ export type DeciderOptions = (
   fetch?: typeof globalThis.fetch;
 };
 
-export class DecisionError extends Error {}
+export class DecisionError extends Error {
+  constructor(message?: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = new.target.name;
+  }
+}
 export class AuthenticationError extends DecisionError {}
 export class TransportError extends DecisionError {}
 export class InvalidResponseError extends DecisionError {}
 export class APIError extends DecisionError {
-  constructor(readonly statusCode: number) {
-    super(`System One returned HTTP ${statusCode}`);
+  constructor(
+    readonly statusCode: number,
+    options?: ErrorOptions,
+  ) {
+    super(`System One returned HTTP ${statusCode}`, options);
   }
 }
 
@@ -78,41 +86,59 @@ const probability = (value: unknown): value is number =>
   Number.isFinite(value) &&
   value >= 0 &&
   value <= 1;
-function state(value: unknown): value is State {
-  if (typeof value !== "string" && !Array.isArray(value) && !record(value))
-    return false;
+function stateSnapshot(value: unknown): State {
   try {
-    return json(value, new Set());
+    if (typeof value !== "string" && !Array.isArray(value) && !record(value))
+      throw new TypeError();
+    return jsonSnapshot(value, new Set()) as State;
   } catch {
-    return false;
+    throw new TypeError("Invalid state");
   }
 }
 
-function json(value: unknown, seen: Set<object>): boolean {
+function jsonSnapshot(value: unknown, seen: Set<object>): JsonValue {
   if (value === null || typeof value === "boolean" || typeof value === "string")
-    return true;
-  if (typeof value === "number") return Number.isFinite(value);
-  if (typeof value !== "object" || seen.has(value)) return false;
+    return value;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value !== "object" || seen.has(value)) throw new TypeError();
   if (
     !Array.isArray(value) &&
     Object.getPrototypeOf(value) !== Object.prototype &&
     Object.getPrototypeOf(value) !== null
   )
-    return false;
-  if (Object.hasOwn(value, "toJSON")) return false;
+    throw new TypeError();
   seen.add(value);
   const descriptors = Object.getOwnPropertyDescriptors(value);
-  const valid = Array.isArray(value)
-    ? Array.from({ length: value.length }, (_, i) => {
-        const item = descriptors[String(i)];
-        return !!item && "value" in item && json(item.value, seen);
-      }).every(Boolean)
-    : Object.values(descriptors).every(
-        (item) =>
-          !item.enumerable || ("value" in item && json(item.value, seen)),
-      );
+  const toJSON = descriptors.toJSON;
+  if (
+    toJSON &&
+    (toJSON.enumerable || !("value" in toJSON) || toJSON.value !== undefined)
+  )
+    throw new TypeError();
+  let result: JsonValue;
+  if (Array.isArray(value)) {
+    const length = descriptors.length;
+    if (!length || !("value" in length) || !Number.isSafeInteger(length.value))
+      throw new TypeError();
+    result = Array.from({ length: length.value as number }, (_, i) => {
+      const item = descriptors[String(i)];
+      if (!item || !("value" in item)) throw new TypeError();
+      return jsonSnapshot(item.value, seen);
+    });
+    Object.defineProperty(result, "toJSON", { value: undefined });
+  } else {
+    const copy: { [key: string]: JsonValue } = Object.create(null) as {
+      [key: string]: JsonValue;
+    };
+    for (const [key, item] of Object.entries(descriptors)) {
+      if (!item.enumerable) continue;
+      if (!("value" in item)) throw new TypeError();
+      copy[key] = jsonSnapshot(item.value, seen);
+    }
+    result = copy;
+  }
   seen.delete(value);
-  return valid;
+  return result;
 }
 
 function sameJson(left: unknown, right: unknown): boolean {
@@ -162,10 +188,10 @@ export class Decider {
     try {
       endpoint = new URL(url);
     } catch {
-      throw new TypeError("url must be a valid HTTP(S) base URL");
+      throw new TypeError("url must be a valid HTTPS base URL");
     }
     if (
-      !["http:", "https:"].includes(endpoint.protocol) ||
+      endpoint.protocol !== "https:" ||
       !endpoint.hostname ||
       endpoint.username ||
       endpoint.password ||
@@ -173,7 +199,7 @@ export class Decider {
       endpoint.hash
     ) {
       throw new TypeError(
-        "url must be an HTTP(S) base URL without credentials, query, or fragment",
+        "url must be an HTTPS base URL without credentials, query, or fragment",
       );
     }
     if (
@@ -186,12 +212,9 @@ export class Decider {
       throw new TypeError("invalid apiKey");
     if (
       options.credential !== undefined &&
-      (endpoint.protocol !== "https:" ||
-        typeof options.credential.getToken !== "function")
+      typeof options.credential.getToken !== "function"
     ) {
-      throw new TypeError(
-        "Azure credentials require HTTPS and a token credential",
-      );
+      throw new TypeError("Azure credentials require a token credential");
     }
     if (typeof model !== "string" || !model.trim())
       throw new TypeError("model must be non-empty");
@@ -212,7 +235,7 @@ export class Decider {
     this.endpoint = endpoint.toString();
     this.model = model;
     this.options = { ...options };
-    this.timeout = timeout;
+    this.timeout = Math.ceil(timeout);
   }
 
   close(): void {
@@ -270,6 +293,12 @@ export class Decider {
         Math.max(...Object.values(answer.probabilities))
     )
       invalid();
+    const selected = options.get(answer.choice)!;
+    if (
+      selected.key !== answer.choice ||
+      selected.description !== criteria[answer.choice]
+    )
+      throw new TypeError("Selected choice changed during the request");
     return {
       ...result,
       answer: {
@@ -278,7 +307,7 @@ export class Decider {
         confidence: answer.confidence,
         probabilities: answer.probabilities,
       },
-      choice: options.get(answer.choice)!,
+      choice: selected,
     };
   }
 
@@ -319,14 +348,27 @@ export class Decider {
       !Array.isArray(criteria) ||
       criteria.length < 1 ||
       criteria.length > 10 ||
-      !Array.from(
-        { length: criteria.length },
-        (_, i) => Object.hasOwn(criteria, i) && state(criteria[i]),
+      !Array.from({ length: criteria.length }, (_, i) =>
+        Object.hasOwn(criteria, i),
       ).every(Boolean)
     ) {
       throw new TypeError("Invalid score criteria");
     }
-    const levels = structuredClone(criteria);
+    let levels: State[];
+    try {
+      const snapshot = stateSnapshot(criteria);
+      if (
+        !Array.isArray(snapshot) ||
+        !snapshot.every(
+          (level): level is State =>
+            typeof level === "string" || Array.isArray(level) || record(level),
+        )
+      )
+        throw new TypeError();
+      levels = snapshot;
+    } catch {
+      throw new TypeError("Invalid score criteria");
+    }
     const keys = levels.map((_, index) => String(index));
     const legend = Object.fromEntries(
       levels.map((level, index) => [String(index), level]),
@@ -366,10 +408,10 @@ export class Decider {
     question: object,
   ): Promise<Evaluation<unknown>> {
     if (typeof prompt !== "string") throw new TypeError("Invalid instructions");
-    if (!state(context)) throw new TypeError("Invalid state");
+    const snapshot = stateSnapshot(context);
     const body = JSON.stringify({
       model: this.model,
-      state: context,
+      state: snapshot,
       questions: { decision: { ...question, instructions: prompt } },
     });
     if (this.closed) throw new Error("Decider is closed");
@@ -416,6 +458,7 @@ export class Decider {
     }
     let response: Response;
     let responseBody: string;
+    const signal = AbortSignal.timeout(this.timeout);
     try {
       response = await (this.options.fetch ?? globalThis.fetch)(this.endpoint, {
         method: "POST",
@@ -425,12 +468,33 @@ export class Decider {
         },
         body,
         redirect: "manual",
-        signal: AbortSignal.timeout(this.timeout),
+        signal,
       });
     } catch {
       throw new TransportError("System One request could not complete");
     }
-    if (!response.ok) throw new APIError(response.status);
+    if (!response.ok) {
+      let onAbort: (() => void) | undefined;
+      try {
+        await Promise.race([
+          response.body?.cancel(),
+          new Promise<never>((_resolve, reject) => {
+            onAbort = () => reject(signal.reason);
+            if (signal.aborted) onAbort();
+            else signal.addEventListener("abort", onAbort, { once: true });
+          }),
+        ]);
+      } catch {
+        throw new APIError(response.status, {
+          cause: new TransportError(
+            "System One response body could not be canceled",
+          ),
+        });
+      } finally {
+        if (onAbort) signal.removeEventListener("abort", onAbort);
+      }
+      throw new APIError(response.status);
+    }
     try {
       responseBody = await response.text();
     } catch {

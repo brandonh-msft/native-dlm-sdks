@@ -129,6 +129,30 @@ class ReleaseTests(unittest.TestCase):
         ):
             release.plan("owner/repo", run)
 
+    def test_release_can_be_replanned_after_earlier_release_completes(self) -> None:
+        run = {"head_sha": SOURCE, "workflow_id": 1, "run_number": 2}
+        prior = {"head_sha": OTHER, "run_number": 1, "status": "in_progress"}
+        ledger_item = receipt()
+        ledger_item["source"] = OTHER
+
+        def github(path: str) -> dict:
+            return {"workflow_runs": [prior]} if "/runs?" in path else {"status": "ahead"}
+
+        with (
+            patch.object(release, "records", return_value=[]),
+            patch.object(release, "github", side_effect=github),
+            self.assertRaisesRegex(release.ReleaseError, "CI has not completed"),
+        ):
+            release.plan("owner/repo", run)
+        prior.update(status="completed", conclusion="success")
+        with (
+            patch.object(release, "records", return_value=[ledger_item]),
+            patch.object(release, "github", side_effect=github),
+            patch.object(release, "remote", return_value=True),
+            patch.object(release, "request", return_value=None),
+        ):
+            self.assertEqual(release.plan("owner/repo", run)["version"], "0.1.2")
+
     def test_bootstrap_release_needs_verified_integrity(self) -> None:
         run = {"head_sha": SOURCE, "workflow_id": 1, "run_number": 1}
         integrity = receipt()["integrity"]

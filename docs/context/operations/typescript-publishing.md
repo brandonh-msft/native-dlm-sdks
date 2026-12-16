@@ -46,6 +46,10 @@ If only one registry accepts a release, recover the other at the same version
 before assigning a new version. Never overwrite an existing version or
 rebuild an expired artifact to replace its recorded bytes.
 
+If an earlier CI run or release is still in progress, wait for it to finish,
+then rerun the later synchronized release. Process waiting releases in commit
+order; do not create or move tags manually.
+
 See [Python publishing](python-publishing.md) for PyPI setup and recovery.
 See [GitHub's npm registry guide](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-npm-registry)
 for authentication and package access.

@@ -12,7 +12,8 @@ application's `.npmrc`:
 
 Authenticate to GitHub Packages with a personal access token (classic) with
 `read:packages`, then run `pnpm add @brandonh-msft/native-dlm`. Keep the token
-out of your project files. To try a local checkout, run
+out of your project files. To try a local checkout, run `pnpm install --frozen-lockfile`
+and `pnpm build` in the checkout's `typescript` directory first. Then run
 `pnpm add D:\path\to\native-dlm-sdks\typescript` from your application.
 
 ```typescript
@@ -80,8 +81,12 @@ const result = await client.decideResult("Is this relevant?", {
 client.close();
 ```
 
-The client uses a 30-second timeout by default; `timeout` changes it in
-milliseconds. It does not follow redirects. Failures use `APIError`,
+Both providers require HTTPS. The client uses a 30-second timeout by default;
+`timeout` sets the HTTP request timeout in milliseconds, not a whole-call deadline.
+Credential acquisition follows the credential provider's own timeout behavior;
+configure its networking separately. The SDK does not close caller-owned
+credentials. It does not follow redirects.
+Failures use `APIError`,
 `AuthenticationError`, `TransportError`, or `InvalidResponseError`; invalid
 inputs throw `TypeError`. Provider bodies, tokens, and state are not included
 in error messages.

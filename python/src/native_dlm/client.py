@@ -83,23 +83,21 @@ class Decider:
         try:
             endpoint = httpx.URL(url)
         except httpx.InvalidURL:
-            raise ValueError("url must be a valid HTTP(S) base URL") from None
+            raise ValueError("url must be a valid HTTPS base URL") from None
         if (
-            endpoint.scheme not in {"https", "http"}
+            endpoint.scheme != "https"
             or not endpoint.host
             or endpoint.userinfo
             or endpoint.query
             or endpoint.fragment
         ):
             raise ValueError(
-                "url must be an HTTP(S) base URL without credentials, query, or fragment"
+                "url must be an HTTPS base URL without credentials, query, or fragment"
             )
         if (api_key is None) == (credential is None):
             raise ValueError("provide exactly one of api_key or credential")
         if api_key is not None and not _is_bearer_token(api_key):
             raise ValueError("api_key must contain only printable non-space ASCII characters")
-        if credential is not None and endpoint.scheme != "https":
-            raise ValueError("Azure credentials require an HTTPS base URL")
         if not model.strip():
             raise ValueError("model must be non-empty")
         if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
