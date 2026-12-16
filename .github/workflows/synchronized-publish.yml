@@ -2,7 +2,7 @@ name: Synchronized SDK release
 
 on:
   workflow_run:
-    workflows: [Python CI, TypeScript CI]
+    workflows: [Python CI, TypeScript CI, .NET CI]
     types: [completed]
     branches: [main]
 
@@ -16,9 +16,12 @@ concurrency:
 
 jobs:
   plan:
+    # Hard-disabled: removing this stop requires separate publishing authorization.
     if: >-
+      false &&
       vars.PYPI_PUBLISH_ENABLED == 'true' &&
       vars.NPM_PUBLISH_ENABLED == 'true' &&
+      vars.NUGET_PUBLISH_ENABLED == 'true' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
@@ -40,8 +43,11 @@ jobs:
       python_ci_run_attempt: ${{ steps.plan.outputs.python_ci_run_attempt }}
       typescript_ci_run_id: ${{ steps.plan.outputs.typescript_ci_run_id }}
       typescript_ci_run_attempt: ${{ steps.plan.outputs.typescript_ci_run_attempt }}
+      dotnet_ci_run_id: ${{ steps.plan.outputs.dotnet_ci_run_id }}
+      dotnet_ci_run_attempt: ${{ steps.plan.outputs.dotnet_ci_run_attempt }}
       python_source_version: ${{ steps.plan.outputs.python_source_version }}
       typescript_source_version: ${{ steps.plan.outputs.typescript_source_version }}
+      dotnet_source_version: ${{ steps.plan.outputs.dotnet_source_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,7 +55,7 @@ jobs:
           sparse-checkout: .github
           persist-credentials: false
       - id: plan
-        name: Wait for both CI runs and assign one shared version
+        name: Wait for SDK CI runs and assign one shared version
         env:
           GH_TOKEN: ${{ github.token }}
           NPM_BASELINE_INTEGRITY: ${{ vars.NPM_BASELINE_INTEGRITY }}
@@ -84,13 +90,17 @@ jobs:
         with:
           node-version: "26"
           package-manager-cache: false
-      - name: Version and validate both tested SDKs
+      - uses: actions/setup-dotnet@d4c94342e560b34958eacfc5d055d21461ed1c5d # v5.0.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Version and validate all tested SDKs
         working-directory: source
         env:
           SOURCE_SHA: ${{ needs.plan.outputs.source }}
           RELEASE_VERSION: ${{ needs.plan.outputs.version }}
           PYTHON_SOURCE_VERSION: ${{ needs.plan.outputs.python_source_version }}
           TYPESCRIPT_SOURCE_VERSION: ${{ needs.plan.outputs.typescript_source_version }}
+          DOTNET_SOURCE_VERSION: ${{ needs.plan.outputs.dotnet_source_version }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
@@ -116,7 +126,16 @@ jobs:
           pnpm --dir typescript build
           mkdir -p "$GITHUB_WORKSPACE/dist/typescript"
           pnpm --dir typescript pack --pack-destination "$GITHUB_WORKSPACE/dist/typescript"
-      - name: Record both package hashes in one receipt
+
+          python3 ../tools/.github/scripts/dotnet_release_plan.py prepare dotnet/src/NativeDlm/NativeDlm.csproj "$DOTNET_SOURCE_VERSION" "$RELEASE_VERSION"
+          (
+            cd dotnet
+            dotnet build NativeDlm.slnx --configuration Release
+            dotnet test NativeDlm.slnx --configuration Release --no-build -p:CollectCoverage=true -p:CoverletOutputFormat=cobertura -p:Threshold=80 -p:ThresholdType=line
+            dotnet pack src/NativeDlm/NativeDlm.csproj --configuration Release --no-build --output "$GITHUB_WORKSPACE/dist/dotnet"
+          )
+          python3 ../tools/.github/scripts/dotnet_release_plan.py dotnet/src/NativeDlm/NativeDlm.csproj "$GITHUB_WORKSPACE/dist/dotnet/NativeDlm.$RELEASE_VERSION.nupkg"
+      - name: Record every package hash in one receipt
         env:
           SOURCE_SHA: ${{ needs.plan.outputs.source }}
           RELEASE_VERSION: ${{ needs.plan.outputs.version }}
@@ -124,6 +143,8 @@ jobs:
           PYTHON_CI_RUN_ATTEMPT: ${{ needs.plan.outputs.python_ci_run_attempt }}
           TYPESCRIPT_CI_RUN_ID: ${{ needs.plan.outputs.typescript_ci_run_id }}
           TYPESCRIPT_CI_RUN_ATTEMPT: ${{ needs.plan.outputs.typescript_ci_run_attempt }}
+          DOTNET_CI_RUN_ID: ${{ needs.plan.outputs.dotnet_ci_run_id }}
+          DOTNET_CI_RUN_ATTEMPT: ${{ needs.plan.outputs.dotnet_ci_run_attempt }}
         run: python3 tools/.github/scripts/synchronized_release.py manifest dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -157,11 +178,12 @@ jobs:
         run: python3 .github/scripts/synchronized_release.py reserve dist
 
   publish-python:
-    needs: [plan, build, reserve, verify-python, verify-typescript]
+    needs: [plan, build, reserve, verify-python, verify-typescript, verify-dotnet]
     if: >-
       always() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
       (needs.plan.outputs.existing == 'true' || needs.reserve.result == 'success') &&
-      needs.verify-python.result == 'success' && needs.verify-typescript.result == 'success'
+      needs.verify-python.result == 'success' && needs.verify-typescript.result == 'success' &&
+      needs.verify-dotnet.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -199,11 +221,12 @@ jobs:
         run: python3 .github/scripts/synchronized_release.py complete-python dist
 
   publish-typescript:
-    needs: [plan, build, reserve, verify-python, verify-typescript]
+    needs: [plan, build, reserve, verify-python, verify-typescript, verify-dotnet]
     if: >-
       always() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
       (needs.plan.outputs.existing == 'true' || needs.reserve.result == 'success') &&
-      needs.verify-python.result == 'success' && needs.verify-typescript.result == 'success'
+      needs.verify-python.result == 'success' && needs.verify-typescript.result == 'success' &&
+      needs.verify-dotnet.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -242,6 +265,87 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/synchronized_release.py complete-typescript dist
+
+  publish-dotnet:
+    needs: [plan, build, reserve, verify-python, verify-typescript, verify-dotnet]
+    if: >-
+      always() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      (needs.plan.outputs.existing == 'true' || needs.reserve.result == 'success') &&
+      needs.verify-python.result == 'success' && needs.verify-typescript.result == 'success' &&
+      needs.verify-dotnet.result == 'success' && needs.verify-dotnet.outputs.present == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: nuget
+      url: https://github.com/brandonh-msft/native-dlm-python/packages
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.plan.outputs.artifact }}
+          path: dist
+          run-id: ${{ needs.plan.outputs.artifact_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/setup-dotnet@d4c94342e560b34958eacfc5d055d21461ed1c5d # v5.0.0
+        if: needs.verify-dotnet.outputs.published == 'false'
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish NuGet package to GitHub Packages
+        if: needs.verify-dotnet.outputs.published == 'false'
+        env:
+          PACKAGE: ${{ needs.plan.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          config="$RUNNER_TEMP/native-dlm-nuget.config"
+          trap 'rm -f "$config"' EXIT
+          printf '<configuration><packageSources><clear /></packageSources></configuration>' > "$config"
+          dotnet nuget add source https://nuget.pkg.github.com/brandonh-msft/index.json --name github --username "$GITHUB_ACTOR" --password "$GH_TOKEN" --store-password-in-clear-text --configfile "$config"
+          dotnet nuget push "dist/dotnet/NativeDlm.$PACKAGE.nupkg" --api-key "$GH_TOKEN" --source github --configfile "$config" --skip-duplicate
+      - name: Verify complete NuGet upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/synchronized_release.py complete-dotnet dist
+
+  verify-dotnet:
+    needs: [plan, build, reserve]
+    if: >-
+      always() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      (needs.plan.outputs.existing == 'true' || needs.reserve.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+    outputs:
+      published: ${{ steps.verify.outputs.published }}
+      present: ${{ steps.verify.outputs.present }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.plan.outputs.artifact }}
+          path: dist
+          run-id: ${{ needs.plan.outputs.artifact_run }}
+          github-token: ${{ github.token }}
+      - id: verify
+        name: Verify the shared release record and NuGet package bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/synchronized_release.py verify-dotnet dist
 
   verify-typescript:
     needs: [plan, build, reserve]
@@ -305,10 +409,13 @@ jobs:
         run: python3 .github/scripts/synchronized_release.py verify-python dist
 
   github-release:
-    needs: [plan, publish-python, publish-typescript, verify-python, verify-typescript]
+    needs: [plan, publish-python, publish-typescript, publish-dotnet, verify-python, verify-typescript, verify-dotnet]
     if: >-
       always() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
-      needs.publish-python.result == 'success' && needs.publish-typescript.result == 'success'
+      needs.publish-python.result == 'success' && needs.publish-typescript.result == 'success' &&
+      (needs.publish-dotnet.result == 'success' ||
+       (needs.publish-dotnet.result == 'skipped' && needs.verify-dotnet.result == 'success' &&
+        needs.verify-dotnet.outputs.present == 'false'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

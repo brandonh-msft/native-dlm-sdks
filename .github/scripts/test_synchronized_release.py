@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import tempfile
 import unittest
 from collections.abc import Callable
@@ -21,10 +22,16 @@ def package_record(version: str, source: str) -> dict[str, str]:
     return {"version": version, "source": source}
 
 
-def synced_receipt(version: str = "0.1.1", source: str = SOURCE) -> dict[str, Any]:
+def eligibility(**values: bool) -> dict[str, bool]:
+    return dict.fromkeys(release.PACKAGES, False) | values
+
+
+def synced_receipt(
+    version: str = "0.1.1", source: str = SOURCE, *, legacy: bool = False
+) -> dict[str, Any]:
     ts_content = b"npm package"
-    return {
-        "schema": 1,
+    receipt: dict[str, Any] = {
+        "schema": 2,
         "project": "native-dlm",
         "version": version,
         "source": source,
@@ -33,6 +40,7 @@ def synced_receipt(version: str = "0.1.1", source: str = SOURCE) -> dict[str, An
         "ci_runs": {
             "python": {"id": 100, "attempt": 1},
             "typescript": {"id": 200, "attempt": 1},
+            "dotnet": {"id": 300, "attempt": 1},
         },
         "packages": {
             "python": {
@@ -51,11 +59,225 @@ def synced_receipt(version: str = "0.1.1", source: str = SOURCE) -> dict[str, An
                 "integrity": "sha512-"
                 + base64.b64encode(hashlib.sha512(ts_content).digest()).decode(),
             },
+            "dotnet": {
+                "name": "NativeDlm",
+                "files": {f"NativeDlm.{version}.nupkg": hashlib.sha256(b"nuget").hexdigest()},
+            },
         },
     }
+    if legacy:
+        receipt["schema"] = 1
+        del receipt["packages"]["dotnet"]
+        del receipt["ci_runs"]["dotnet"]
+    return receipt
 
 
 class SynchronizedReleaseTests(unittest.TestCase):
+    def setUp(self) -> None:
+        for name, result in (("versions", set()), ("remote", True)):
+            mock = patch.object(release.nuget_release, name, return_value=result)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def test_legacy_receipt_keeps_exact_two_package_inventory_and_artifacts(self) -> None:
+        receipt = synced_receipt(legacy=True)
+        release.validate_receipt(receipt)
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root)
+            for package in release.LEGACY_PACKAGES:
+                (directory / package).mkdir()
+                for filename in receipt["packages"][package]["files"]:
+                    content = (
+                        b"npm package"
+                        if package == "typescript"
+                        else b"wheel"
+                        if filename.endswith(".whl")
+                        else b"sdist"
+                    )
+                    (directory / package / filename).write_bytes(content)
+            (directory / "release.json").write_text(json.dumps(receipt), encoding="utf-8")
+            release.verify_local(directory, receipt)
+            (directory / "dotnet").mkdir()
+            with self.assertRaises(release.ReleaseError):
+                release.verify_local(directory, receipt)
+        with self.assertRaises(release.ReleaseError):
+            release.validate_receipt(receipt | {"schema": 2})
+        with self.assertRaises(release.ReleaseError):
+            release.validate_receipt(synced_receipt() | {"schema": 1})
+
+    def test_legacy_recovery_waits_only_for_original_sdk_ci_and_keeps_receipt(self) -> None:
+        receipt = synced_receipt(legacy=True)
+        with (
+            patch.object(release, "records", return_value=[receipt]),
+            patch.object(release, "paired_ci_runs", return_value=({}, {})) as ci,
+            patch.object(release, "ci_state", return_value=(True, True)),
+            patch.object(release, "github", return_value={"status": "identical"}),
+            patch.object(release.python_release, "records", return_value=[]),
+            patch.object(release.typescript_release, "records", return_value=[]),
+            patch.object(release, "verify_history"),
+            patch.object(release, "registry_inventory") as inventory,
+            patch.object(release, "source_versions") as versions,
+        ):
+            trigger = {"head_sha": SOURCE}
+            self.assertIs(release.plan("owner/repo", trigger), receipt)
+        ci.assert_called_once_with("owner/repo", trigger, release.LEGACY_PACKAGES)
+        versions.assert_not_called()
+        inventory.assert_called_once_with([], [], [receipt], include_dotnet=False)
+
+    def test_release_finalization_requires_matching_nuget_upload(self) -> None:
+        receipt = synced_receipt()
+        with (
+            patch.object(
+                release, "trigger_context", return_value=("owner/repo", {"head_sha": SOURCE})
+            ),
+            patch.object(release, "read_receipt", return_value=receipt),
+            patch.object(release, "records", return_value=[receipt]),
+            patch.object(release.python_release, "remote_files", return_value=True),
+            patch.object(release, "synchronized_typescript_remote", return_value=True),
+            patch.object(release.nuget_release, "remote", return_value=False) as nuget,
+            patch.object(release, "create_github_release") as create,
+            patch("sys.argv", ["synchronized_release.py", "github-release", "dist"]),
+        ):
+            with self.assertRaisesRegex(release.ReleaseError, "dotnet upload is incomplete"):
+                release.main()
+            create.assert_not_called()
+            nuget.return_value = True
+            release.main()
+            create.assert_called_once_with("owner/repo", receipt)
+
+    def test_dotnet_preflight_reports_verified_receipt_inventory(self) -> None:
+        for legacy, published in ((True, True), (False, True), (False, False)):
+            receipt = synced_receipt(legacy=legacy)
+            with (
+                self.subTest(legacy=legacy, published=published),
+                patch.object(
+                    release, "trigger_context", return_value=("owner/repo", {"head_sha": SOURCE})
+                ),
+                patch.object(release, "read_receipt", return_value=receipt),
+                patch.object(release, "records", return_value=[receipt]),
+                patch.object(release, "remote_package", return_value=published),
+                patch.object(release, "output") as output,
+                patch("sys.argv", ["synchronized_release.py", "verify-dotnet", "dist"]),
+            ):
+                release.main()
+                output.assert_called_once_with(
+                    {"published": str(published).lower(), "present": str(not legacy).lower()}
+                )
+
+    def test_legacy_release_finalization_checks_only_receipt_packages(self) -> None:
+        receipt = synced_receipt(legacy=True)
+        with (
+            patch.object(
+                release, "trigger_context", return_value=("owner/repo", {"head_sha": SOURCE})
+            ),
+            patch.object(release, "read_receipt", return_value=receipt),
+            patch.object(release, "records", return_value=[receipt]),
+            patch.object(release, "remote_package", return_value=True) as remote,
+            patch.object(release, "create_github_release") as create,
+            patch("sys.argv", ["synchronized_release.py", "github-release", "dist"]),
+        ):
+            release.main()
+        self.assertEqual(
+            [call.args[1] for call in remote.call_args_list], list(release.LEGACY_PACKAGES)
+        )
+        create.assert_called_once_with("owner/repo", receipt)
+
+    def test_new_release_after_legacy_history_adds_dotnet_without_reading_missing_manifest(
+        self,
+    ) -> None:
+        legacy = synced_receipt("0.1.1", OTHER, legacy=True)
+        current_versions = dict.fromkeys(release.PACKAGES, "0.1.0")
+        previous_versions = dict.fromkeys(release.LEGACY_PACKAGES, "0.1.0")
+        runs = tuple(
+            {"id": 100 + index, "run_attempt": 1} for index, _ in enumerate(release.PACKAGES)
+        )
+        with (
+            patch.object(release, "records", return_value=[legacy]),
+            patch.object(release, "paired_ci_runs", return_value=runs),
+            patch.object(
+                release, "ci_state", side_effect=[(True, True), (False, True), (False, False)]
+            ),
+            patch.object(release, "github", return_value={"status": "identical"}),
+            patch.object(release.python_release, "records", return_value=[]),
+            patch.object(release.typescript_release, "records", return_value=[]),
+            patch.object(release, "verify_history"),
+            patch.object(release, "registry_inventory"),
+            patch.object(release, "prior_ci_history"),
+            patch.object(
+                release, "source_versions", side_effect=[current_versions, previous_versions]
+            ) as versions,
+        ):
+            chosen = release.plan("owner/repo", {"head_sha": SOURCE})
+        self.assertIsNotNone(chosen)
+        self.assertEqual(chosen["version"], "0.1.2")
+        self.assertEqual(set(chosen["packages"]), set(release.PACKAGES))
+        self.assertEqual(
+            versions.call_args_list[1].args, ("owner/repo", OTHER, release.LEGACY_PACKAGES)
+        )
+
+    def test_ci_wait_requires_dotnet_and_rejects_failed_dotnet_before_planning(self) -> None:
+        success = {"status": "completed", "conclusion": "success"}
+        for dotnet in (None, success | {"conclusion": "failure"}):
+            with (
+                self.subTest(dotnet=dotnet),
+                patch.object(
+                    release, "latest_ci_run", side_effect=[success, success, dotnet]
+                ) as latest,
+                patch.object(release.time, "monotonic", side_effect=[0, 1501]),
+                self.assertRaises(release.ReleaseError),
+            ):
+                release.paired_ci_runs("owner/repo", {"head_sha": SOURCE})
+            self.assertEqual(latest.call_args_list[-1].args[1], "dotnet")
+
+    def test_three_package_release_cannot_advance_past_missing_previous_nuget(self) -> None:
+        receipt = synced_receipt()
+        with (
+            patch.object(release.python_release, "remote_files", return_value=True),
+            patch.object(release, "synchronized_typescript_remote", return_value=True),
+            patch.object(release.nuget_release, "remote", return_value=False),
+        ):
+            release.verify_history([], [], [receipt], receipt)
+            with self.assertRaisesRegex(release.ReleaseError, "NuGet release is incomplete"):
+                release.verify_history([], [], [receipt], None)
+
+    def test_inventory_rejects_unrecorded_nuget_versions(self) -> None:
+        with (
+            patch.object(release.python_release, "pypi", return_value=None),
+            patch.object(release, "github_package_metadata", return_value=None),
+            patch.object(release.nuget_release, "versions", return_value={"0.1.1"}),
+        ):
+            with self.assertRaisesRegex(release.ReleaseError, "NuGet contains an unrecorded"):
+                release.registry_inventory([], [], [])
+            with self.assertRaises(release.ReleaseError):
+                release.registry_inventory([], [], [synced_receipt(legacy=True)])
+            release.registry_inventory([], [], [synced_receipt()])
+
+    def test_each_publisher_waits_for_every_preflight_and_publishing_stays_disabled(self) -> None:
+        workflow = (
+            Path(__file__).parent.parent / "workflows" / "synchronized-publish.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("false &&", workflow)
+        self.assertIn("vars.NUGET_PUBLISH_ENABLED == 'true'", workflow)
+        self.assertIn("https://nuget.pkg.github.com/brandonh-msft/index.json", workflow)
+        self.assertNotIn("api.nuget.org", workflow)
+        for package in release.PACKAGES:
+            job = re.split(
+                r"\n  [a-z][\w-]*:", workflow.split(f"\n  publish-{package}:", 1)[1], maxsplit=1
+            )[0]
+            for required in release.PACKAGES:
+                self.assertIn(f"needs.verify-{required}.result == 'success'", job)
+        dotnet_job = workflow.split("\n  publish-dotnet:", 1)[1].split("\n  verify-dotnet:", 1)[0]
+        self.assertIn("needs.verify-dotnet.outputs.present == 'true'", dotnet_job)
+        verify_dotnet = workflow.split("\n  verify-dotnet:", 1)[1].split(
+            "\n  verify-typescript:", 1
+        )[0]
+        self.assertIn("present: ${{ steps.verify.outputs.present }}", verify_dotnet)
+        final_job = workflow.split("\n  github-release:", 1)[1]
+        self.assertIn("needs.publish-dotnet.result == 'success'", final_job)
+        self.assertIn("needs.publish-dotnet.result == 'skipped'", final_job)
+        self.assertIn("needs.verify-dotnet.result == 'success'", final_job)
+        self.assertIn("needs.verify-dotnet.outputs.present == 'false'", final_job)
+
     def test_pre_tag_retry_uses_distinct_artifact_names_for_each_attempt(self) -> None:
         receipt = synced_receipt()
         chosen = {
@@ -149,36 +371,53 @@ class SynchronizedReleaseTests(unittest.TestCase):
                     patch.object(
                         release, "synchronized_typescript_remote", return_value=False
                     ) as ts,
+                    patch.object(release.nuget_release, "remote", return_value=False) as nuget,
                     self.assertRaises(release.ReleaseError),
                 ):
                     release.wait_for_package(receipt, package)
                 self.assertEqual(py.call_count, int(package == "python"))
                 self.assertEqual(ts.call_count, int(package == "typescript"))
+                self.assertEqual(nuget.call_count, int(package == "dotnet"))
                 self.assertEqual([call.args[0] for call in sleep.call_args_list], delays)
 
     def test_planner_reads_each_tested_manifest_bump_and_assigns_both_packages(self) -> None:
         root = Path(__file__).parent.parent.parent
         python_text = (root / "python" / "pyproject.toml").read_text(encoding="utf-8")
         typescript_text = (root / "typescript" / "package.json").read_text(encoding="utf-8")
-        for changed in ("python", "typescript"):
+        dotnet_text = (root / "dotnet" / "src" / "NativeDlm" / "NativeDlm.csproj").read_text(
+            encoding="utf-8"
+        )
+        for changed in release.PACKAGES:
             py_manifest = python_text
             ts_manifest = typescript_text
             if changed == "python":
                 py_manifest = py_manifest.replace('version = "0.1.0"', 'version = "0.1.7"', 1)
-            else:
+            elif changed == "typescript":
                 package = json.loads(ts_manifest)
                 package["version"] = "0.1.7"
                 ts_manifest = json.dumps(package)
+            net_manifest = dotnet_text
+            if changed == "dotnet":
+                net_manifest = dotnet_text.replace(
+                    "<Version>0.1.0</Version>", "<Version>0.1.7</Version>"
+                )
 
             def github(
                 path: str,
                 _payload: dict[str, Any] | None = None,
                 py_text: str = py_manifest,
                 ts_text: str = ts_manifest,
+                net_text: str = net_manifest,
             ) -> dict[str, Any]:
                 if "/compare/" in path:
                     return {"status": "identical"}
-                text = py_text if "/python/pyproject.toml?" in path else ts_text
+                text = (
+                    py_text
+                    if "/python/pyproject.toml?" in path
+                    else net_text
+                    if "/dotnet/" in path
+                    else ts_text
+                )
                 content = text.encode("utf-8")
                 return {
                     "type": "file",
@@ -189,7 +428,8 @@ class SynchronizedReleaseTests(unittest.TestCase):
 
             python_run = {"id": 100, "run_attempt": 1}
             typescript_run = {"id": 200, "run_attempt": 1}
-            states = [(changed == "python", True), (changed == "typescript", True)]
+            dotnet_run = {"id": 300, "run_attempt": 1}
+            states = [(package == changed, True) for package in release.PACKAGES]
             actual_plan = release.plan
             captured: list[dict[str, Any] | None] = []
 
@@ -205,7 +445,9 @@ class SynchronizedReleaseTests(unittest.TestCase):
 
             with (
                 self.subTest(changed=changed),
-                patch.object(release, "paired_ci_runs", return_value=(python_run, typescript_run)),
+                patch.object(
+                    release, "paired_ci_runs", return_value=(python_run, typescript_run, dotnet_run)
+                ),
                 patch.object(release, "ci_state", side_effect=states),
                 patch.object(release, "github", side_effect=github),
                 patch.object(release.python_release, "records", return_value=[]),
@@ -244,19 +486,19 @@ class SynchronizedReleaseTests(unittest.TestCase):
         for current, previous in cases:
             with self.subTest(current=current), self.assertRaises(release.ReleaseError):
                 release.plan_packages(
-                    {"python": True, "typescript": False},
+                    eligibility(python=True),
                     SOURCE,
                     [{"version": "0.1.2", "source": OTHER}],
                     [],
                     [],
-                    current,
-                    previous,
+                    current | {"dotnet": "0.1.0"},
+                    previous | {"dotnet": "0.1.0"} if previous else None,
                 )
 
     def test_unchanged_source_versions_continue_automatic_patch(self) -> None:
-        versions = {"python": "0.1.2", "typescript": "0.1.0"}
+        versions = {"python": "0.1.2", "typescript": "0.1.0", "dotnet": "0.1.0"}
         chosen = release.plan_packages(
-            {"python": False, "typescript": True},
+            eligibility(typescript=True),
             SOURCE,
             [{"version": "0.1.4", "source": OTHER}],
             [],
@@ -269,12 +511,12 @@ class SynchronizedReleaseTests(unittest.TestCase):
 
     def test_explicit_major_bump_is_assigned_without_overriding_it(self) -> None:
         chosen = release.plan_packages(
-            {"python": True, "typescript": False},
+            eligibility(python=True),
             SOURCE,
             [],
             [],
             [],
-            {"python": "1.0.0", "typescript": "0.1.0"},
+            {"python": "1.0.0", "typescript": "0.1.0", "dotnet": "0.1.0"},
         )
         self.assertIsNotNone(chosen)
         self.assertEqual(chosen["version"], "1.0.0")
@@ -299,12 +541,14 @@ class SynchronizedReleaseTests(unittest.TestCase):
 
     def test_planner_rejects_successful_noop_matrix_for_either_sdk(self) -> None:
         for states in (
-            [(True, True), (False, False)],
-            [(False, False), (True, True)],
+            [(True, True), (False, False), (False, False)],
+            [(False, False), (True, True), (False, False)],
+            [(False, True), (False, True), (True, False)],
         ):
             with (
                 self.subTest(states=states),
-                patch.object(release, "paired_ci_runs", return_value=({}, {})),
+                patch.object(release, "paired_ci_runs", return_value=({}, {}, {})),
+                patch.object(release, "records", return_value=[]),
                 patch.object(release, "ci_state", side_effect=states),
                 patch.object(release, "github") as github,
                 self.assertRaisesRegex(release.ReleaseError, "matrix checks must execute"),
@@ -314,7 +558,8 @@ class SynchronizedReleaseTests(unittest.TestCase):
 
     def test_planner_skips_unrelated_changes_without_requiring_matrix_or_inventory(self) -> None:
         with (
-            patch.object(release, "paired_ci_runs", return_value=({}, {})),
+            patch.object(release, "paired_ci_runs", return_value=({}, {}, {})),
+            patch.object(release, "records", return_value=[]),
             patch.object(release, "ci_state", return_value=(False, False)),
             patch.object(release, "github") as github,
         ):
@@ -452,21 +697,21 @@ class SynchronizedReleaseTests(unittest.TestCase):
                 )
 
     def test_python_only_change_assigns_the_same_version_to_both_packages(self) -> None:
-        chosen = release.plan_packages({"python": True, "typescript": False}, SOURCE, [], [], [])
+        chosen = release.plan_packages(eligibility(python=True), SOURCE, [], [], [])
         self.assertIsNotNone(chosen)
         self.assertEqual(chosen["version"], "0.1.1")
         self.assertEqual({item["version"] for item in chosen["packages"].values()}, {"0.1.1"})
-        self.assertEqual(set(chosen["packages"]), {"python", "typescript"})
+        self.assertEqual(set(chosen["packages"]), set(release.PACKAGES))
 
     def test_typescript_only_change_assigns_the_same_version_to_both_packages(self) -> None:
-        chosen = release.plan_packages({"python": False, "typescript": True}, SOURCE, [], [], [])
+        chosen = release.plan_packages(eligibility(typescript=True), SOURCE, [], [], [])
         self.assertIsNotNone(chosen)
         self.assertEqual(chosen["version"], "0.1.1")
         self.assertEqual({item["version"] for item in chosen["packages"].values()}, {"0.1.1"})
 
     def test_version_advances_after_maximum_independent_historical_release(self) -> None:
         chosen = release.plan_packages(
-            {"python": True, "typescript": False},
+            eligibility(python=True),
             SOURCE,
             [package_record("0.1.4", OTHER)],
             [package_record("0.1.2", "c" * 40)],
@@ -477,21 +722,19 @@ class SynchronizedReleaseTests(unittest.TestCase):
         self.assertEqual({item["version"] for item in chosen["packages"].values()}, {"0.1.5"})
 
     def test_no_package_change_is_a_noop(self) -> None:
-        self.assertIsNone(
-            release.plan_packages({"python": False, "typescript": False}, SOURCE, [], [], [])
-        )
+        self.assertIsNone(release.plan_packages(eligibility(), SOURCE, [], [], []))
 
     def test_same_source_retry_reuses_existing_synchronized_receipt(self) -> None:
         receipt = synced_receipt()
         self.assertIs(
-            release.plan_packages({"python": True, "typescript": False}, SOURCE, [], [], [receipt]),
+            release.plan_packages(eligibility(python=True), SOURCE, [], [], [receipt]),
             receipt,
         )
 
     def test_conflicting_release_lines_and_invalid_eligibility_fail_closed(self) -> None:
         cases = [
             (
-                {"python": True, "typescript": False},
+                eligibility(python=True),
                 "0.1.01",
             ),
             (
@@ -509,7 +752,7 @@ class SynchronizedReleaseTests(unittest.TestCase):
                     [],
                 )
         with self.assertRaises(release.ReleaseError):
-            release.plan_packages({"python": True, "typescript": False}, "not-a-sha", [], [], [])
+            release.plan_packages(eligibility(python=True), "not-a-sha", [], [], [])
 
     def test_receipt_requires_both_packages_and_exact_artifact_hashes(self) -> None:
         receipt = synced_receipt()
@@ -668,12 +911,14 @@ class SynchronizedReleaseTests(unittest.TestCase):
             directory = Path(root)
             (directory / "python").mkdir()
             (directory / "typescript").mkdir()
-            for package in ("python", "typescript"):
+            (directory / "dotnet").mkdir()
+            for package in release.PACKAGES:
                 for name, digest in receipt["packages"][package]["files"].items():
                     content = {
                         hashlib.sha256(b"wheel").hexdigest(): b"wheel",
                         hashlib.sha256(b"sdist").hexdigest(): b"sdist",
                         hashlib.sha256(b"npm package").hexdigest(): b"npm package",
+                        hashlib.sha256(b"nuget").hexdigest(): b"nuget",
                     }[digest]
                     (directory / package / name).write_bytes(content)
             (directory / "release.json").write_text(json.dumps(receipt), encoding="utf-8")
@@ -687,6 +932,8 @@ class SynchronizedReleaseTests(unittest.TestCase):
             directory = Path(root)
             (directory / "python").mkdir()
             (directory / "typescript").mkdir()
+            (directory / "dotnet").mkdir()
+            (directory / "dotnet" / "NativeDlm.0.1.1.nupkg").write_bytes(b"nuget")
             (directory / "python" / "native_dlm-0.1.1-py3-none-any.whl").write_bytes(b"wheel")
             (directory / "python" / "native_dlm-0.1.1.tar.gz").write_bytes(b"sdist")
             (directory / "python" / ".gitignore").write_text("*", encoding="utf-8")
@@ -703,6 +950,8 @@ class SynchronizedReleaseTests(unittest.TestCase):
                         "PYTHON_CI_RUN_ATTEMPT": "1",
                         "TYPESCRIPT_CI_RUN_ID": "200",
                         "TYPESCRIPT_CI_RUN_ATTEMPT": "1",
+                        "DOTNET_CI_RUN_ID": "300",
+                        "DOTNET_CI_RUN_ATTEMPT": "1",
                     },
                 ):
                     release.manifest(directory)

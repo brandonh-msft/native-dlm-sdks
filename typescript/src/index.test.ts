@@ -95,6 +95,42 @@ describe("Decider", () => {
     });
   });
 
+  it.each(["1", "1.0", "1e0"])(
+    "accepts the whole token count %s regardless of JSON notation",
+    async (count) => {
+      const body = `{"model":"actual","answers":{"decision":{"type":"noul","noul":0.5}},"usage":{"input_tokens":${count},"output_tokens":${count}}}`;
+      const client = new Decider("https://example.test", "model", {
+        apiKey: "key",
+        fetch: async () => new Response(body),
+      });
+
+      expect((await client.decideResult("?", { state: "" })).usage).toEqual({
+        input_tokens: 1,
+        output_tokens: 1,
+      });
+    },
+  );
+
+  it.each(["input_tokens", "output_tokens"])(
+    "rejects a fractional %s count",
+    async (field) => {
+      const client = new Decider("https://example.test", "model", {
+        apiKey: "key",
+        fetch: async () =>
+          new Response(
+            JSON.stringify({
+              ...envelope(noul),
+              usage: { input_tokens: 1, output_tokens: 1, [field]: 1.5 },
+            }),
+          ),
+      });
+
+      await expect(
+        client.decideResult("?", { state: "" }),
+      ).rejects.toBeInstanceOf(InvalidResponseError);
+    },
+  );
+
   it("keeps the validated authentication settings when options change", async () => {
     const fetch = vi.fn(
       async (_url: string | URL | Request, init?: RequestInit) => {

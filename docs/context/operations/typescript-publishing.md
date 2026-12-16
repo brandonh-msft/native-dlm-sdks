@@ -1,8 +1,12 @@
 # TypeScript CI and GitHub Packages publishing
 
+> Publishing remains hard-disabled pending separate authorization. The shared
+> workflow now includes all three SDKs. npm and NuGet both use GitHub Packages;
+> Python continues to use PyPI.
+
 The TypeScript package is `@brandonh-msft/native-dlm` in GitHub Packages.
-It is not published yet. A release must publish the Python and TypeScript
-packages at the same version; never publish either package independently.
+It is not published yet. Every new release publishes Python, TypeScript, and
+.NET at the same version; never publish one package independently.
 
 ## Before enabling
 
@@ -20,7 +24,7 @@ packages at the same version; never publish either package independently.
    creates npm packages as private by default.
 
 The workflow must not publish as part of routine local validation. Publishing
-requires explicit authorization and both registries must be ready.
+requires explicit authorization and all three package destinations must be ready.
 
 ## Installing
 
@@ -38,11 +42,11 @@ when the repository has access to the package.
 
 ## Releases and retries
 
-When neither source version changes, release builds increment the latest
-recorded patch. A version bump in either SDK requests that exact version for
-both builds, without changing the source commit. The release process validates
+When source versions do not change, release builds increment the latest
+recorded patch. A version bump in any SDK requests that exact version for
+all three builds, without changing the source commit. The release process validates
 the tested source, records immutable artifacts, and verifies registry contents.
-If only one registry accepts a release, recover the other at the same version
+If only some packages publish, recover the others at the same version
 before assigning a new version. Never overwrite an existing version or
 rebuild an expired artifact to replace its recorded bytes.
 
@@ -51,5 +55,6 @@ then rerun the later synchronized release. Process waiting releases in commit
 order; do not create or move tags manually.
 
 See [Python publishing](python-publishing.md) for PyPI setup and recovery.
+See [NuGet publishing](dotnet-publishing.md) for .NET package access and verification.
 See [GitHub's npm registry guide](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-npm-registry)
 for authentication and package access.

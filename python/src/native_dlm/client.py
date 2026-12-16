@@ -185,8 +185,16 @@ class Decider:
             result.answer.probabilities.values()
         ):
             raise InvalidResponseError("Selected choice does not have the highest probability")
+        selected = options[result.answer.choice]
+        if isinstance(selected, Mapping):
+            key, description = selected.get("key"), selected.get("description")
+        else:
+            key = getattr(selected, "key", None)
+            description = getattr(selected, "description", None)
+        if key != result.answer.choice or description != criteria[result.answer.choice]:
+            raise ValueError("Selected choice changed during the request")
         return ChoiceResult(
-            choice=options[result.answer.choice],
+            choice=selected,
             answer=result.answer,
             model=result.model,
             usage=result.usage,
