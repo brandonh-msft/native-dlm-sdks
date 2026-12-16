@@ -1102,7 +1102,10 @@ def main() -> None:
     if command in {f"verify-{package}" for package in PACKAGES}:
         package = command.removeprefix("verify-")
         complete = remote_package(receipt, package)
-        output({"published": str(complete).lower()})
+        values = {"published": str(complete).lower()}
+        if package == "dotnet":
+            values["present"] = str(package in receipt["packages"]).lower()
+        output(values)
         return
     if command in {f"complete-{package}" for package in PACKAGES}:
         wait_for_package(receipt, command.removeprefix("complete-"))

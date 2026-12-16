@@ -145,6 +145,43 @@ class SynchronizedReleaseTests(unittest.TestCase):
             release.main()
             create.assert_called_once_with("owner/repo", receipt)
 
+    def test_dotnet_preflight_reports_verified_receipt_inventory(self) -> None:
+        for legacy, published in ((True, True), (False, True), (False, False)):
+            receipt = synced_receipt(legacy=legacy)
+            with (
+                self.subTest(legacy=legacy, published=published),
+                patch.object(
+                    release, "trigger_context", return_value=("owner/repo", {"head_sha": SOURCE})
+                ),
+                patch.object(release, "read_receipt", return_value=receipt),
+                patch.object(release, "records", return_value=[receipt]),
+                patch.object(release, "remote_package", return_value=published),
+                patch.object(release, "output") as output,
+                patch("sys.argv", ["synchronized_release.py", "verify-dotnet", "dist"]),
+            ):
+                release.main()
+                output.assert_called_once_with(
+                    {"published": str(published).lower(), "present": str(not legacy).lower()}
+                )
+
+    def test_legacy_release_finalization_checks_only_receipt_packages(self) -> None:
+        receipt = synced_receipt(legacy=True)
+        with (
+            patch.object(
+                release, "trigger_context", return_value=("owner/repo", {"head_sha": SOURCE})
+            ),
+            patch.object(release, "read_receipt", return_value=receipt),
+            patch.object(release, "records", return_value=[receipt]),
+            patch.object(release, "remote_package", return_value=True) as remote,
+            patch.object(release, "create_github_release") as create,
+            patch("sys.argv", ["synchronized_release.py", "github-release", "dist"]),
+        ):
+            release.main()
+        self.assertEqual(
+            [call.args[1] for call in remote.call_args_list], list(release.LEGACY_PACKAGES)
+        )
+        create.assert_called_once_with("owner/repo", receipt)
+
     def test_new_release_after_legacy_history_adds_dotnet_without_reading_missing_manifest(
         self,
     ) -> None:
@@ -229,8 +266,19 @@ class SynchronizedReleaseTests(unittest.TestCase):
             )[0]
             for required in release.PACKAGES:
                 self.assertIn(f"needs.verify-{required}.result == 'success'", job)
+        dotnet_job = workflow.split("\n  publish-dotnet:", 1)[1].split(
+            "\n  verify-dotnet:", 1
+        )[0]
+        self.assertIn("needs.verify-dotnet.outputs.present == 'true'", dotnet_job)
+        verify_dotnet = workflow.split("\n  verify-dotnet:", 1)[1].split(
+            "\n  verify-typescript:", 1
+        )[0]
+        self.assertIn("present: ${{ steps.verify.outputs.present }}", verify_dotnet)
         final_job = workflow.split("\n  github-release:", 1)[1]
         self.assertIn("needs.publish-dotnet.result == 'success'", final_job)
+        self.assertIn("needs.publish-dotnet.result == 'skipped'", final_job)
+        self.assertIn("needs.verify-dotnet.result == 'success'", final_job)
+        self.assertIn("needs.verify-dotnet.outputs.present == 'false'", final_job)
 
     def test_pre_tag_retry_uses_distinct_artifact_names_for_each_attempt(self) -> None:
         receipt = synced_receipt()
