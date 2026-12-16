@@ -1,5 +1,5 @@
 {
-  "roots": ["python/src", "typescript/src"],
+  "roots": ["python/src", "typescript/src", "dotnet/src"],
   "docs_dir": "docs/context/architecture",
   "components": [
     {
@@ -11,6 +11,11 @@
       "path": "typescript/src",
       "doc": "docs/context/architecture/README.md",
       "description": "Typed async TypeScript decision library"
+    },
+    {
+      "path": "dotnet/src/NativeDlm",
+      "doc": "docs/context/architecture/README.md",
+      "description": "Typed async .NET decision library"
     }
   ],
   "exempt": []

@@ -3,11 +3,12 @@
 ## Layout and scope
 
 This is a multi-language SDK monorepo for the System One decision API.
-Python and TypeScript are the implemented SDKs:
+Python, TypeScript, and .NET are implemented SDKs with synchronized releases:
 
 - `python/`: Python distribution, package manifest, local lock/environment,
   source, tests, and language-specific usage.
 - `typescript/`: TypeScript package, lockfile, source, tests, and usage.
+- `dotnet/`: .NET 10 SDK, solution, source, tests, and usage.
 - `docs/context/`, `docs/brainstorms/`, `docs/plans/`: shared context and workflow
   requirements, plans, and evidence. Keep these accurate when scope changes.
 - `config/architecture-components.json`: declared source component boundary.
@@ -47,6 +48,16 @@ TypeScript uses pnpm. Run `pnpm --dir typescript install --frozen-lockfile`,
 requires Node 22+ and the optional `@azure/identity` peer. Do not publish
 packages without authorization.
 
+.NET targets only .NET 10. Run from `dotnet` so `global.json` selects the SDK:
+
+```shell
+Set-Location dotnet
+dotnet test NativeDlm.slnx -p:CollectCoverage=true -p:CoverletOutputFormat=cobertura -p:Threshold=80 -p:ThresholdType=line
+dotnet pack src\NativeDlm\NativeDlm.csproj -c Release
+```
+
+Do not publish packages without authorization.
+
 ## Mandatory cross-language parity
 
 Use https://docs.typesafe.ai/api/system-one as the wire contract. Every
@@ -58,12 +69,12 @@ Use https://docs.typesafe.ai/api/system-one as the wire contract. Every
   method; explicit API-key/credential selection chooses TypeSafe/Foundry routing.
 - Send required model, explicit per-call state, and correctly typed questions
   to `POST /v1/systemone` for TypeSafe with bearer API-key authentication.
-  Require HTTPS for TypeSafe API-key endpoints and Foundry endpoints in both SDKs.
+  Require HTTPS for TypeSafe API-key endpoints and Foundry endpoints in all SDKs.
   Foundry uses `/providers/microsoft/v1/systemone`, an Entra bearer token, and
   the deployment name in `model`. State is the content being
   evaluated, not a substitute for describing the available choices.
 - Support injected Azure credentials (synchronous in Python and asynchronous in
-  TypeScript), including system/user-assigned
+  TypeScript, with a token-provider callback in .NET), including system/user-assigned
   managed identity. Use the model-specific documented scope
   `https://cognitiveservices.azure.com/.default`, not generic Foundry scope.
   Require HTTPS; obtain a current token on every call through the Azure SDK's

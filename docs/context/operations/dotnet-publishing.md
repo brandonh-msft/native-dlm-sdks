@@ -1,0 +1,91 @@
+# .NET CI and GitHub Packages publishing
+
+The NuGet package is `NativeDlm`. It targets only .NET 10 and has no runtime
+package dependencies. It is not published yet. The approved destination is:
+
+```text
+https://nuget.pkg.github.com/brandonh-msft/index.json
+```
+
+Publishing remains hard-disabled in `synchronized-publish.yml`. This change
+does not create registry packages, environments, credentials, or releases.
+Do not remove the `false &&` stop or enable repository publishing variables
+without separate authorization.
+
+## CI and release checks
+
+`.NET CI` uses only the .NET 10 SDK. A cheap change-detection job and the stable
+`.NET checks` aggregate run on main pushes and pull requests. The build, tests,
+coverage upload, and pack run only for `dotnet/**`, shared formatting/license
+inputs, and .NET or synchronization helpers. Python-only, TypeScript-only,
+and root documentation changes do not start a .NET build in that workflow.
+Changed .NET inputs cannot pass with skipped or failed tests.
+
+A synchronized release requires the same-source CI aggregates for all three
+SDKs. The release build always builds and tests all SDKs before recording
+artifacts, even when only one language changed. .NET line coverage must reach
+80%. Packing verifies the `NativeDlm` identity, assigned version, `net10.0`
+library and XML documentation, and absence of runtime package dependencies.
+
+## Registry setup before a future authorized release
+
+Create a `nuget` environment restricted to `main`. Configure required reviewers
+if releases need approval. Require the three SDK aggregate checks in branch
+protection and protect `synchronized-v*` tags against deletion and updates.
+
+The workflow uses repository `GITHUB_TOKEN` permissions: `packages: read` for
+planning and verification, and `packages: write` only for publishers. The
+NuGet package's `RepositoryUrl` associates it with this repository. If the
+package already exists, grant this repository Actions access before enabling
+releases. Do not substitute a personal access token to bypass missing access.
+
+The publishing job creates a temporary NuGet configuration outside the
+checkout, authenticates to the owner feed, and deletes that configuration when
+the step exits. It never writes credentials into a tracked file. Check package
+visibility after first publication; GitHub Packages starts packages as private.
+
+After separate authorization, remove the hard stop and enable
+`PYPI_PUBLISH_ENABLED`, `NPM_PUBLISH_ENABLED`, and `NUGET_PUBLISH_ENABLED`
+together. PyPI trusted publishing, npm package access, NuGet package access,
+and environment protections must all be ready first. This guide does not
+authorize those actions.
+
+For consumers, configure the owner feed in user-level NuGet settings and use
+a classic personal access token with `read:packages`. Keep that token out of
+the repository. An authorized GitHub Actions repository can use its own
+`GITHUB_TOKEN`. Then install with `dotnet add package NativeDlm --version X.Y.Z`.
+See [GitHub's NuGet registry guide](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-nuget-registry)
+for feed authentication.
+
+## Same-version retries and partial releases
+
+New immutable receipts use schema 2: one source commit, version, original
+artifact run/name, CI attempts, and SHA-256 hashes for Python, npm, and NuGet
+archives. The npm receipt also records SHA-512 integrity. Pre-tag reruns use
+attempt-specific artifact names; tagged reruns reuse the original artifact
+bytes and version without rebuilding.
+
+All three read-only preflight jobs must pass before any publisher runs.
+NuGet verification discovers the package-download endpoint from the service
+index and permits only HTTPS on the approved owner feed, without redirects.
+It compares downloaded `.nupkg` bytes with the immutable SHA-256 hash.
+Authentication failures, unexpected endpoints, conflicting bytes, and unknown
+published versions stop the release instead of appearing as an absent package.
+
+If some packages publish and another fails, rerun the original workflow.
+Matching published packages are skipped. Missing packages publish at the same
+version from the original artifact. A NuGet duplicate response is not proof
+of success: the follow-up byte check must still match. Missing packages are
+polled for up to 120 seconds; conflicts and service failures stop immediately.
+Later versions remain blocked until the interrupted release completes.
+
+Historical schema-1 receipts remain two-package records. Recovery uses their
+original Python/npm artifacts and CI provenance; it neither adds a NuGet
+package to an old receipt nor rewrites the tag. A new release after that
+history uses schema 2 and includes all three SDKs.
+
+Do not delete or move tags, overwrite packages, or rebuild expired artifacts
+as substitutes. Restore verified original bytes if the retained artifact has
+expired. The GitHub Release is created only after every package in the receipt
+verifies. See [Python publishing](python-publishing.md) for shared ordering,
+artifact retention, trusted publishing, and recovery rules.

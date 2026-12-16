@@ -117,6 +117,78 @@ def test_choose_preserves_validated_choice_identity_and_equality() -> None:
     assert value == Choice(key="calm", description="Polite")
 
 
+@pytest.mark.parametrize("field", ["key", "description"])
+@pytest.mark.parametrize("kind", ["mapping", "object"])
+@pytest.mark.parametrize("mutation", ["change", "remove"])
+def test_choose_rejects_selected_choice_changed_during_request(
+    field: str, kind: str, mutation: str
+) -> None:
+    @dataclass
+    class MutableChoice:
+        key: str
+        description: str
+
+    choice = (
+        {"key": "calm", "description": "Polite"}
+        if kind == "mapping"
+        else MutableChoice(key="calm", description="Polite")
+    )
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert json.loads(request.content)["questions"]["decision"]["criteria"] == {
+            "calm": "Polite"
+        }
+        if isinstance(choice, dict):
+            if mutation == "change":
+                choice[field] = "private changed value"
+            else:
+                del choice[field]
+        else:
+            if mutation == "change":
+                setattr(choice, field, "private changed value")
+            else:
+                delattr(choice, field)
+        return httpx.Response(
+            200,
+            json=response(
+                {"type": "choice", "choice": "calm", "confidence": 1, "probabilities": {"calm": 1}}
+            ),
+        )
+
+    with (
+        Decider(
+            "https://example.test",
+            "jev-latest",
+            api_key="test-key",
+            transport=httpx.MockTransport(handle),
+        ) as d,
+        pytest.raises(ValueError, match="Selected choice changed during the request") as caught,
+    ):
+        d.choose_result("Tone?", [choice], state="")
+    assert "private changed value" not in "".join(traceback.format_exception(caught.value))
+
+
+def test_choose_allows_unselected_choice_changes_and_preserves_selected_mapping() -> None:
+    choices = [
+        {"key": "angry", "description": "Hostile"},
+        {"key": "calm", "description": "Polite"},
+        {"key": "excited", "description": "Eager"},
+    ]
+
+    def handle(_: httpx.Request) -> httpx.Response:
+        choices[0]["description"] = "Changed"
+        choices[1]["other"] = "Updated"
+        return httpx.Response(200, json=response(choice_answer()))
+
+    with Decider(
+        "https://example.test",
+        "jev-latest",
+        api_key="test-key",
+        transport=httpx.MockTransport(handle),
+    ) as d:
+        assert d.choose_result("Tone?", choices, state="").choice is choices[1]
+
+
 @pytest.mark.parametrize(
     ("probability", "expected"), [(0, False), (0.49, False), (0.5, True), (1, True)]
 )

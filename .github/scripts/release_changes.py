@@ -24,6 +24,16 @@ SYNCHRONIZATION_INPUTS = {
     ".github/scripts/test_synchronized_release.py",
     ".github/scripts/typescript_changes.py",
     ".github/scripts/test_typescript_changes.py",
+    ".github/scripts/nuget_release.py",
+    ".github/scripts/test_nuget_release.py",
+}
+
+DOTNET_RELEASE_INPUTS = {
+    ".github/workflows/dotnet-ci.yml",
+    ".github/scripts/dotnet_changes.py",
+    ".github/scripts/test_dotnet_changes.py",
+    ".github/scripts/dotnet_release_plan.py",
+    ".github/scripts/test_dotnet_release_plan.py",
 }
 
 TYPESCRIPT_RELEASE_WORKFLOWS = {
@@ -61,5 +71,16 @@ def needs_sdk_checks(paths: Iterable[str]) -> bool:
     return (
         python_release_eligible(values)
         or typescript_release_eligible(values)
+        or dotnet_release_eligible(values)
         or any(path in SYNCHRONIZATION_INPUTS for path in values)
+    )
+
+
+def dotnet_release_eligible(paths: Iterable[str]) -> bool:
+    return any(
+        path.startswith("dotnet/")
+        or path in DOTNET_RELEASE_INPUTS
+        or path in SYNCHRONIZATION_INPUTS
+        or path in {".editorconfig", ".gitignore", "LICENSE"}
+        for path in paths
     )

@@ -10,3 +10,7 @@ coverage.xml
 htmlcov/
 # Keep index-specific library development resolutions local.
 uv.lock
+bin/
+obj/
+TestResults/
+coverage.cobertura.xml

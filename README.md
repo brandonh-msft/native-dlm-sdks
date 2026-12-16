@@ -10,18 +10,20 @@ This repository houses language SDKs.
 |---|---|---|
 | Python 3.13+ | `native-dlm` / `native_dlm` | [Usage and API](python/README.md) |
 | TypeScript / Node 20+ | `@brandonh-msft/native-dlm` | [Usage and API](typescript/README.md) |
+| .NET 10 | `NativeDlm` | [Usage and API](dotnet/README.md) |
 
-The TypeScript package is not yet published to GitHub Packages.
+The TypeScript and .NET packages are not yet published to GitHub Packages.
 
 Choices carry both a key and a description. Each call supplies the state to
 evaluate, and selection returns the original matching choice object rather
 than just its key. Boolean decisions and rubric-based scores fit directly into
 ordinary control flow. See each SDK guide for examples and response metadata.
 
-Both SDKs support TypeSafe API keys and Microsoft Foundry with injected Azure
+All three SDKs support TypeSafe API keys and Microsoft Foundry with injected Azure
 credentials, including system/user-assigned managed identity. See the
 [Python](python/README.md#microsoft-foundry-and-managed-identity) and
-[TypeScript](typescript/README.md#microsoft-foundry) Foundry guides.
+[TypeScript](typescript/README.md#microsoft-foundry) Foundry guides and the
+[.NET](dotnet/README.md#microsoft-foundry).
 
 ## Development
 
@@ -54,11 +56,20 @@ pnpm --dir typescript build
 ```
 
 CI checks Node 20, 22, 24, and 26. Foundry needs Node 22 or later.
-Both SDKs release together at the same version. A Python-only or TypeScript-only
-release builds and publishes both packages after their CI checks pass. Publishing
-requires both registries to be configured and explicitly enabled. See the
+For .NET, run from `dotnet` so `global.json` selects only the .NET 10 SDK:
+
+```powershell
+Set-Location dotnet
+dotnet test NativeDlm.slnx -p:CollectCoverage=true -p:CoverletOutputFormat=cobertura -p:Threshold=80 -p:ThresholdType=line
+dotnet pack src\NativeDlm\NativeDlm.csproj -c Release
+```
+
+All three SDKs release together at the same version. Python uses PyPI;
+TypeScript and .NET use GitHub Packages. Publishing remains hard-disabled
+pending separate authorization and registry configuration. See the
 [PyPI setup](docs/context/operations/python-publishing.md) and
-[GitHub Packages setup](docs/context/operations/typescript-publishing.md)
+[npm setup](docs/context/operations/typescript-publishing.md) and
+[NuGet setup](docs/context/operations/dotnet-publishing.md)
 for permissions and recovery.
 
 ## Cross-language contract

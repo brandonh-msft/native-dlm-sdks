@@ -1,0 +1,97 @@
+name: .NET CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      checks: ${{ steps.changes.outputs.checks }}
+      release: ${{ steps.changes.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changes
+        name: Detect .NET build inputs
+        env:
+          BASE_SHA: ${{ github.event.before || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.after || github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            BASE_SHA="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
+          elif [[ "$BASE_SHA" =~ ^0+$ ]]; then
+            BASE_SHA="$(git hash-object -t tree /dev/null)"
+          fi
+          git diff --name-only --no-renames -z "$BASE_SHA" "$HEAD_SHA" -- |
+            python3 .github/scripts/dotnet_changes.py
+
+  checks:
+    name: .NET 10
+    needs: changes
+    if: needs.changes.outputs.checks == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@d4c94342e560b34958eacfc5d055d21461ed1c5d # v5.0.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Test and report coverage
+        working-directory: dotnet
+        run: |
+          dotnet build NativeDlm.slnx --configuration Release
+          dotnet test NativeDlm.slnx --configuration Release --no-build -p:CollectCoverage=true -p:CoverletOutputFormat=cobertura -p:Threshold=80 -p:ThresholdType=line
+      - name: Upload coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dotnet-coverage
+          path: dotnet/tests/NativeDlm.Tests/coverage.cobertura.xml
+          if-no-files-found: error
+          retention-days: 14
+      - name: Pack
+        working-directory: dotnet
+        run: dotnet pack src/NativeDlm/NativeDlm.csproj --configuration Release --no-build --output dist
+      - name: Verify the NuGet archive
+        run: python3 .github/scripts/dotnet_release_plan.py dotnet/src/NativeDlm/NativeDlm.csproj dotnet/dist/*.nupkg
+      - name: Test offline version planning
+        run: python3 -m unittest discover -s .github/scripts -p test_dotnet_release_plan.py
+
+  checks-complete:
+    name: .NET checks
+    needs: [changes, checks]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require .NET 10 checks when inputs change
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          DOTNET_CHANGED: ${{ needs.changes.outputs.checks }}
+          RESULT: ${{ needs.checks.result }}
+        run: |
+          test "$CHANGES_RESULT" = "success"
+          if [ "$DOTNET_CHANGED" = "false" ]; then
+            test "$RESULT" = "skipped"
+          else
+            test "$DOTNET_CHANGED" = "true"
+            test "$RESULT" = "success"
+          fi
+      - name: .NET release eligible
+        if: needs.changes.outputs.release == 'true'
+        run: echo ".NET build inputs changed and .NET 10 checks passed."
+      - name: .NET matrix checks executed
+        if: needs.checks.result == 'success'
+        run: echo ".NET 10 checks executed successfully."
