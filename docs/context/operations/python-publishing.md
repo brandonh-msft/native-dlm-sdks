@@ -50,8 +50,11 @@ packing at one version. Unrelated pushes do not publish. Trusted scripts,
 not executable artifacts from CI, drive the release.
 
 Publishing is stopped by an explicit `false &&` condition. After separate
-authorization removes that stop, `PYPI_PUBLISH_ENABLED`, `NPM_PUBLISH_ENABLED`,
-and `NUGET_PUBLISH_ENABLED` must all equal the lowercase string `true`.
+authorization removes that stop, `SYNC_PYPI_PUBLISH_ENABLED`,
+`SYNC_NPM_PUBLISH_ENABLED`, and `SYNC_NUGET_PUBLISH_ENABLED` must all equal
+the lowercase string `true`. Keep the old `PYPI_PUBLISH_ENABLED` and
+`NPM_PUBLISH_ENABLED` variables unset or false: older workflow runs use them
+and do not record npm upload attempts.
 Credentials and package permissions must also be ready. A missing or
 incomplete release blocks later releases. The
 previous Python-only workflow published `0.1.1`; this does not establish that

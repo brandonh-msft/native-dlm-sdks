@@ -16,8 +16,9 @@ base and head commits to select checks.
    `brandonh-msft` account. Check the package's Actions access if it already
    exists. The `repository` field links the package to this repository.
 2. Create the `npm` environment and restrict deployments to `main`. Protect
-   `synchronized-v*` tags from updates and deletion while allowing the workflow
-   to create them. Review the PyPI setup and synchronized release workflow.
+   `synchronized-v*` and `synchronized-npm-attempt-v*` tags from updates and
+   deletion while allowing the workflow to create them. Review the PyPI setup
+   and synchronized release workflow.
 3. Give this repository access to the package if it already exists. The
    workflow uses `GITHUB_TOKEN` with package read permission to plan and
    verify, and package write permission to publish. Do not store a long-lived
@@ -53,7 +54,26 @@ before assigning a new version. Never overwrite an existing version or
 rebuild an expired artifact to replace its recorded bytes.
 Before npm upload, the publisher checks the registry again. If an earlier
 upload was attempted but the package is not yet visible, it stops instead of
-uploading again. Resolve the registry state before retrying.
+uploading again. Each attempt has an immutable `synchronized-npm-attempt-v*`
+tag tied to the original release receipt. The workflow records it immediately
+before upload, after npm setup succeeds.
+
+If GitHub Packages confirms the matching version, rerun normally. If it is
+absent, a 404 alone does not prove that the upload failed. An authorized
+operator must establish that none of the listed attempts uploaded the version,
+including by contacting GitHub if needed. If that cannot be established, stop.
+If confirmed, set the repository variable `NPM_CONFIRMED_ABSENT_ATTEMPTS` to
+the comma-separated exact attempt tag names for this version, with no spaces,
+and rerun the original release. Each new attempt creates a new tag and needs
+its own confirmation if it is also uncertain. Clear the variable after the
+release is verified. Never move or delete attempt tags. This procedure does not
+enable publishing or change the original release receipt.
+
+For a schema-1 release, older workflow runs did not record npm attempts. Also
+include `synchronized-npm-legacy-v<VERSION>-<SOURCE_SHA>` in the variable after
+confirming that no older run uploaded the version. Keep the legacy publishing
+variables disabled as described in the Python publishing guide; otherwise an
+old workflow can run without creating an attempt tag.
 
 If an earlier CI run or release is still in progress, wait for it to finish,
 then rerun the later synchronized release. Process waiting releases in commit
