@@ -26,7 +26,10 @@ PROJECT = "native-dlm"
 NPM_PACKAGE = "@brandonh-msft/native-dlm"
 NPM_TARBALL_PREFIX = NPM_PACKAGE.removeprefix("@").replace("/", "-")
 TAG_PREFIX = "synchronized-v"
+NPM_ATTEMPT_PREFIX = "synchronized-npm-attempt-v"
 BASE_VERSION = (0, 1, 0)
+# First main commit with CI for all three supported SDKs.
+THREE_SDK_CI_START = "9968cfbe355f30443eab003f6b892a5919123940"
 LEGACY_PACKAGES = ("python", "typescript")
 PACKAGES = (*LEGACY_PACKAGES, "dotnet")
 WORKFLOWS = {
@@ -734,6 +737,7 @@ def prior_ci_history(
     legacy = {"python": python_records, "typescript": typescript_records}.get(package, [])
     legacy_sources = {item["source"] for item in legacy}
     synced_sources = {item["source"] for item in synchronized_records}
+    boundary_checked = False
     for run in prior:
         if run.get("run_number", 0) >= current["run_number"]:
             continue
@@ -749,8 +753,20 @@ def prior_ci_history(
             else ci_eligibility(repo, package, run)
         )
         if eligible:
+            if run["head_sha"] in legacy_sources | synced_sources:
+                continue
+            if not boundary_checked:
+                boundary = github(
+                    f"repos/{repo}/compare/{THREE_SDK_CI_START}...{current['head_sha']}"
+                )
+                require(
+                    isinstance(boundary, dict) and boundary.get("status") in {"ahead", "identical"},
+                    "The three-SDK CI boundary is not an ancestor of the release source.",
+                )
+                boundary_checked = True
+            historical = github(f"repos/{repo}/compare/{run['head_sha']}...{THREE_SDK_CI_START}")
             require(
-                run["head_sha"] in legacy_sources | synced_sources,
+                isinstance(historical, dict) and historical.get("status") == "ahead",
                 f"Earlier successful {package} CI has no verified release; reconcile it first.",
             )
 
@@ -1048,6 +1064,95 @@ def verify_package(receipt: dict[str, Any], package: str) -> None:
     output(values)
 
 
+def npm_attempts(repo: str, receipt: dict[str, Any]) -> set[str]:
+    """Read immutable upload-attempt markers for this reserved version only."""
+    version = receipt["version"]
+    version_tuple(version)
+    prefix = f"{NPM_ATTEMPT_PREFIX}{version}-"
+    response = python_release.https_json(
+        "api.github.com", f"/repos/{repo}/git/matching-refs/tags/{prefix}"
+    )
+    refs = json.loads(response or "")
+    require(type(refs) is list and len(refs) < 1000, "Invalid npm attempt inventory.")
+    attempts: set[str] = set()
+    for value in refs:
+        ref = object_value(value, "Invalid npm attempt reference.")
+        name = string_value(ref.get("ref"), "Invalid npm attempt reference.")
+        pattern = rf"refs/tags/{re.escape(prefix)}[1-9]\d*-[1-9]\d*"
+        require(bool(re.fullmatch(pattern, name)), "Invalid npm attempt tag name.")
+        tag_ref = object_value(ref.get("object"), "Invalid npm attempt tag reference.")
+        require(tag_ref.get("type") == "tag", "npm attempt tags must be annotated.")
+        sha = string_value(tag_ref.get("sha"), "Invalid npm attempt tag reference.")
+        require(bool(re.fullmatch(r"[a-f0-9]{40}", sha)), "Invalid npm attempt tag reference.")
+        tag = object_value(github(f"repos/{repo}/git/tags/{sha}"), "Invalid npm attempt tag.")
+        target = object_value(tag.get("object"), "Invalid npm attempt target.")
+        message = string_value(tag.get("message"), "Invalid npm attempt receipt.")
+        marker_receipt = object_value(json.loads(message), "Invalid npm attempt receipt.")
+        validate_receipt(marker_receipt)
+        require(
+            target.get("type") == "commit"
+            and target.get("sha") == receipt["source"]
+            and marker_receipt == receipt,
+            "npm attempt tag does not match the release receipt.",
+        )
+        attempts.add(name.removeprefix("refs/tags/"))
+    return attempts
+
+
+def check_npm_attempts(repo: str, receipt: dict[str, Any]) -> None:
+    attempts = npm_attempts(repo, receipt)
+    if receipt["schema"] == 1:
+        attempts.add(f"synchronized-npm-legacy-v{receipt['version']}-{receipt['source']}")
+    approved = set(filter(None, os.environ.get("NPM_CONFIRMED_ABSENT_ATTEMPTS", "").split(",")))
+    unconfirmed = attempts - approved
+    require(
+        not unconfirmed,
+        "An npm upload may already have occurred; reconcile registry visibility before retrying. "
+        f"Unconfirmed attempts: {','.join(sorted(unconfirmed))}",
+    )
+
+
+def mark_npm_attempt(repo: str, receipt: dict[str, Any]) -> None:
+    check_npm_attempts(repo, receipt)
+    name = (
+        f"{NPM_ATTEMPT_PREFIX}{receipt['version']}-"
+        f"{int(os.environ['GITHUB_RUN_ID'])}-{int(os.environ['GITHUB_RUN_ATTEMPT'])}"
+    )
+    require(
+        bool(
+            re.fullmatch(rf"{re.escape(NPM_ATTEMPT_PREFIX)}\d+\.\d+\.\d+-[1-9]\d*-[1-9]\d*", name)
+        ),
+        "Invalid npm attempt identity.",
+    )
+    tag = object_value(
+        github(
+            f"repos/{repo}/git/tags",
+            {
+                "tag": name,
+                "message": json.dumps(receipt, sort_keys=True),
+                "object": receipt["source"],
+                "type": "commit",
+            },
+        ),
+        "Could not record npm upload attempt.",
+    )
+    sha = string_value(tag.get("sha"), "Could not record npm upload attempt.")
+    github(f"repos/{repo}/git/refs", {"ref": f"refs/tags/{name}", "sha": sha})
+
+
+def verify_command(repo: str, receipt: dict[str, Any], command: str) -> None:
+    if command == "mark-npm-attempt":
+        mark_npm_attempt(repo, receipt)
+        return
+    if command not in {"verify-typescript", "prepublish-typescript"}:
+        verify_package(receipt, command.removeprefix("verify-"))
+        return
+    complete = remote_package(receipt, "typescript")
+    if not complete:
+        check_npm_attempts(repo, receipt)
+    output({"published": str(complete).lower()})
+
+
 def main() -> None:
     command = sys.argv[1]
     if command == "manifest":
@@ -1101,8 +1206,12 @@ def main() -> None:
         return
     current = next((item for item in records(repo) if item == receipt), None)
     require(current is not None, "Artifact has no matching synchronized immutable tag.")
-    if command in {f"verify-{package}" for package in PACKAGES}:
-        verify_package(receipt, command.removeprefix("verify-"))
+    if command in {
+        *(f"verify-{package}" for package in PACKAGES),
+        "prepublish-typescript",
+        "mark-npm-attempt",
+    }:
+        verify_command(repo, receipt, command)
         return
     if command in {f"complete-{package}" for package in PACKAGES}:
         wait_for_package(receipt, command.removeprefix("complete-"))

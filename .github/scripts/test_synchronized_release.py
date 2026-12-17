@@ -257,7 +257,9 @@ class SynchronizedReleaseTests(unittest.TestCase):
             Path(__file__).parent.parent / "workflows" / "synchronized-publish.yml"
         ).read_text(encoding="utf-8")
         self.assertIn("false &&", workflow)
-        self.assertIn("vars.NUGET_PUBLISH_ENABLED == 'true'", workflow)
+        self.assertIn("vars.SYNC_NUGET_PUBLISH_ENABLED == 'true'", workflow)
+        self.assertIn("vars.PYPI_PUBLISH_ENABLED != 'true'", workflow)
+        self.assertIn("vars.NPM_PUBLISH_ENABLED != 'true'", workflow)
         self.assertIn("https://nuget.pkg.github.com/brandonh-msft/index.json", workflow)
         self.assertNotIn("api.nuget.org", workflow)
         for package in release.PACKAGES:
@@ -266,6 +268,9 @@ class SynchronizedReleaseTests(unittest.TestCase):
             )[0]
             for required in release.PACKAGES:
                 self.assertIn(f"needs.verify-{required}.result == 'success'", job)
+            self.assertIn("!cancelled()", job)
+            self.assertIn("needs.build.result != 'cancelled'", job)
+            self.assertIn("needs.reserve.result != 'cancelled'", job)
         dotnet_job = workflow.split("\n  publish-dotnet:", 1)[1].split("\n  verify-dotnet:", 1)[0]
         self.assertIn("needs.verify-dotnet.outputs.present == 'true'", dotnet_job)
         verify_dotnet = workflow.split("\n  verify-dotnet:", 1)[1].split(
@@ -273,6 +278,9 @@ class SynchronizedReleaseTests(unittest.TestCase):
         )[0]
         self.assertIn("present: ${{ steps.verify.outputs.present }}", verify_dotnet)
         final_job = workflow.split("\n  github-release:", 1)[1]
+        self.assertIn("!cancelled()", final_job)
+        self.assertIn("needs.build.result != 'cancelled'", final_job)
+        self.assertIn("needs.reserve.result != 'cancelled'", final_job)
         self.assertIn("needs.publish-dotnet.result == 'success'", final_job)
         self.assertIn("needs.publish-dotnet.result == 'skipped'", final_job)
         self.assertIn("needs.verify-dotnet.result == 'success'", final_job)
@@ -664,6 +672,115 @@ class SynchronizedReleaseTests(unittest.TestCase):
         self.assertIn("if: needs.verify-python.outputs.published == 'false'", action)
         self.assertNotIn("steps.verify.outputs.published", action)
 
+    def test_npm_checks_use_current_registry_state_and_block_uncertain_uploads(self) -> None:
+        receipt = synced_receipt()
+        for command in ("verify-typescript", "prepublish-typescript"):
+            with (
+                self.subTest(command=command),
+                patch.object(
+                    release, "trigger_context", return_value=("owner/repo", {"head_sha": SOURCE})
+                ),
+                patch.object(release, "read_receipt", return_value=receipt),
+                patch.object(release, "records", return_value=[receipt]),
+                patch.object(release, "remote_package", return_value=True) as remote,
+                patch.object(release, "npm_attempts", return_value={"attempt"}),
+                patch.dict(os.environ, {"NPM_CONFIRMED_ABSENT_ATTEMPTS": ""}),
+                patch.object(release, "output") as output,
+                patch("sys.argv", ["synchronized_release.py", command, "dist"]),
+            ):
+                release.main()
+                output.assert_called_once_with({"published": "true"})
+                remote.return_value = False
+                with self.assertRaisesRegex(release.ReleaseError, "may already have occurred"):
+                    release.main()
+                os.environ["NPM_CONFIRMED_ABSENT_ATTEMPTS"] = "attempt"
+                release.main()
+                self.assertEqual(output.call_args.args[0], {"published": "false"})
+
+    def test_npm_attempts_are_scoped_to_version_and_bound_to_receipt(self) -> None:
+        receipt = synced_receipt()
+        name = "synchronized-npm-attempt-v0.1.1-100-1"
+        refs = [{"ref": f"refs/tags/{name}", "object": {"type": "tag", "sha": "c" * 40}}]
+        tag = {
+            "message": json.dumps(receipt, sort_keys=True),
+            "object": {"type": "commit", "sha": SOURCE},
+        }
+        with (
+            patch.object(
+                release.python_release, "https_json", return_value=json.dumps(refs)
+            ) as request,
+            patch.object(release, "github", return_value=tag),
+            patch.dict(os.environ, {"NPM_CONFIRMED_ABSENT_ATTEMPTS": ""}),
+        ):
+            self.assertEqual(release.npm_attempts("owner/repo", receipt), {name})
+            self.assertIn(
+                "matching-refs/tags/synchronized-npm-attempt-v0.1.1-", request.call_args.args[1]
+            )
+            with self.assertRaisesRegex(release.ReleaseError, "may already have occurred"):
+                release.check_npm_attempts("owner/repo", receipt)
+            os.environ["NPM_CONFIRMED_ABSENT_ATTEMPTS"] = name
+            release.check_npm_attempts("owner/repo", receipt)
+            tag["object"]["sha"] = OTHER
+            with self.assertRaisesRegex(release.ReleaseError, "does not match"):
+                release.npm_attempts("owner/repo", receipt)
+            tag["object"]["sha"] = SOURCE
+            tag["message"] = json.dumps(receipt | {"artifact_run": True})
+            with self.assertRaises(release.ReleaseError):
+                release.npm_attempts("owner/repo", receipt)
+
+    def test_npm_attempt_marker_is_created_only_after_authorization(self) -> None:
+        receipt = synced_receipt()
+        with (
+            patch.dict(os.environ, {"GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2"}),
+            patch.object(release, "check_npm_attempts") as check,
+            patch.object(release, "github", side_effect=[{"sha": "c" * 40}, {}]) as github,
+        ):
+            release.mark_npm_attempt("owner/repo", receipt)
+            check.assert_called_once_with("owner/repo", receipt)
+            self.assertEqual(
+                github.call_args_list[1].args[1]["ref"],
+                "refs/tags/synchronized-npm-attempt-v0.1.1-123-2",
+            )
+
+    def test_npm_recovery_approval_does_not_cover_new_attempts_or_legacy_runs(self) -> None:
+        receipt = synced_receipt()
+        first = "synchronized-npm-attempt-v0.1.1-123-1"
+        second = "synchronized-npm-attempt-v0.1.1-123-2"
+        third = "synchronized-npm-attempt-v0.1.1-123-3"
+        with (
+            patch.object(release, "npm_attempts", return_value={third, first, second}),
+            patch.dict(os.environ, {"NPM_CONFIRMED_ABSENT_ATTEMPTS": first}),
+        ):
+            with self.assertRaises(release.ReleaseError) as error:
+                release.check_npm_attempts("owner/repo", receipt)
+            self.assertIn(f"Unconfirmed attempts: {second},{third}", str(error.exception))
+            self.assertNotIn(first, str(error.exception))
+        legacy = synced_receipt(legacy=True)
+        sentinel = f"synchronized-npm-legacy-v0.1.1-{SOURCE}"
+        with (
+            patch.object(release, "npm_attempts", return_value={first}),
+            patch.dict(os.environ, {"NPM_CONFIRMED_ABSENT_ATTEMPTS": ""}),
+        ):
+            with self.assertRaises(release.ReleaseError) as error:
+                release.check_npm_attempts("owner/repo", legacy)
+            self.assertIn(f"Unconfirmed attempts: {first},{sentinel}", str(error.exception))
+            os.environ["NPM_CONFIRMED_ABSENT_ATTEMPTS"] = f"{first},{sentinel}"
+            release.check_npm_attempts("owner/repo", legacy)
+
+    def test_npm_publisher_uses_recheck_output(self) -> None:
+        workflow = (
+            Path(__file__).parent.parent / "workflows" / "synchronized-publish.yml"
+        ).read_text(encoding="utf-8")
+        job = workflow.split("  publish-typescript:", 1)[1].split("  publish-dotnet:", 1)[0]
+        self.assertIn("name: Publish npm ${{ needs.plan.outputs.version }}", job)
+        self.assertIn("synchronized_release.py prepublish-typescript dist", job)
+        self.assertIn("if: steps.recheck.outputs.published == 'false'", job)
+        self.assertIn("synchronized_release.py mark-npm-attempt dist", job)
+        self.assertLess(job.index("npm config set"), job.index("prepublish-typescript"))
+        self.assertLess(job.index("prepublish-typescript"), job.index("mark-npm-attempt"))
+        self.assertLess(job.index("mark-npm-attempt"), job.index('npm publish "dist/'))
+        self.assertLess(job.index("prepublish-typescript"), job.index('npm publish "dist/'))
+
     def test_tag_inventory_uses_real_list_capable_wrapper(self) -> None:
         receipt = synced_receipt()
         refs = [
@@ -730,7 +847,10 @@ class SynchronizedReleaseTests(unittest.TestCase):
         def pages(path: str, _key: str) -> list[dict[str, Any]]:
             return [job] if "/jobs?" in path else [prior]
 
-        with patch.object(release.python_release, "pages", side_effect=pages):
+        with (
+            patch.object(release.python_release, "pages", side_effect=pages),
+            patch.object(release, "github", return_value={"status": "identical"}),
+        ):
             release.prior_ci_history(
                 "owner/repo",
                 "python",
@@ -741,8 +861,78 @@ class SynchronizedReleaseTests(unittest.TestCase):
             )
             with self.assertRaises(release.ReleaseError):
                 release.prior_ci_history(
-                    "owner/repo", "python", {"workflow_id": 7, "run_number": 2}, [], [], []
+                    "owner/repo",
+                    "python",
+                    {"workflow_id": 7, "run_number": 2, "head_sha": SOURCE},
+                    [],
+                    [],
+                    [],
                 )
+
+    def test_unreleased_legacy_ci_is_exempt_only_before_three_sdk_boundary(self) -> None:
+        prior = {
+            "id": 100,
+            "run_number": 1,
+            "head_sha": OTHER,
+            "event": "push",
+            "head_branch": "main",
+            "head_repository": {"full_name": "owner/repo"},
+            "path": ".github/workflows/typescript-ci.yml",
+            "status": "completed",
+            "conclusion": "success",
+        }
+        current = {"workflow_id": 7, "run_number": 2, "head_sha": SOURCE}
+        with (
+            patch.object(release.python_release, "pages", return_value=[prior]),
+            patch.object(release, "ci_eligibility", return_value=True),
+            patch.object(release, "github", side_effect=[{"status": "ahead"}, {"status": "ahead"}]),
+        ):
+            release.prior_ci_history("owner/repo", "typescript", current, [], [], [])
+        for boundary, historical in [
+            ("ahead", "identical"),
+            ("ahead", "behind"),
+            ("diverged", "ahead"),
+        ]:
+            with (
+                self.subTest(boundary=boundary, historical=historical),
+                patch.object(release.python_release, "pages", return_value=[prior]),
+                patch.object(release, "ci_eligibility", return_value=True),
+                patch.object(
+                    release, "github", side_effect=[{"status": boundary}, {"status": historical}]
+                ),
+                self.assertRaises(release.ReleaseError),
+            ):
+                release.prior_ci_history("owner/repo", "typescript", current, [], [], [])
+
+    def test_bootstrap_boundary_comparison_is_cached_per_history_scan(self) -> None:
+        prior = {
+            "id": 100,
+            "run_number": 1,
+            "head_sha": OTHER,
+            "event": "push",
+            "head_branch": "main",
+            "head_repository": {"full_name": "owner/repo"},
+            "path": ".github/workflows/typescript-ci.yml",
+            "status": "completed",
+            "conclusion": "success",
+        }
+        with (
+            patch.object(
+                release.python_release, "pages", return_value=[prior, prior | {"id": 101}]
+            ),
+            patch.object(release, "ci_eligibility", return_value=True),
+            patch.object(release, "github", return_value={"status": "ahead"}) as github,
+        ):
+            release.prior_ci_history(
+                "owner/repo",
+                "typescript",
+                {"workflow_id": 7, "run_number": 2, "head_sha": SOURCE},
+                [],
+                [],
+                [],
+            )
+        boundary = f"repos/owner/repo/compare/{release.THREE_SDK_CI_START}...{SOURCE}"
+        self.assertEqual(sum(call.args[0] == boundary for call in github.call_args_list), 1)
 
     def test_python_only_change_assigns_the_same_version_to_both_packages(self) -> None:
         chosen = release.plan_packages(eligibility(python=True), SOURCE, [], [], [])

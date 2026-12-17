@@ -46,8 +46,10 @@ the step exits. It never writes credentials into a tracked file. Check package
 visibility after first publication; GitHub Packages starts packages as private.
 
 After separate authorization, remove the hard stop and enable
-`PYPI_PUBLISH_ENABLED`, `NPM_PUBLISH_ENABLED`, and `NUGET_PUBLISH_ENABLED`
-together. PyPI trusted publishing, npm package access, NuGet package access,
+`SYNC_PYPI_PUBLISH_ENABLED`, `SYNC_NPM_PUBLISH_ENABLED`, and
+`SYNC_NUGET_PUBLISH_ENABLED` together. Keep the old `PYPI_PUBLISH_ENABLED` and
+`NPM_PUBLISH_ENABLED` variables unset or false to prevent older workflow runs
+from publishing without npm attempt records. PyPI trusted publishing, npm package access, NuGet package access,
 and environment protections must all be ready first. This guide does not
 authorize those actions.
 

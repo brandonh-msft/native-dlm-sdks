@@ -50,8 +50,11 @@ packing at one version. Unrelated pushes do not publish. Trusted scripts,
 not executable artifacts from CI, drive the release.
 
 Publishing is stopped by an explicit `false &&` condition. After separate
-authorization removes that stop, `PYPI_PUBLISH_ENABLED`, `NPM_PUBLISH_ENABLED`,
-and `NUGET_PUBLISH_ENABLED` must all equal the lowercase string `true`.
+authorization removes that stop, `SYNC_PYPI_PUBLISH_ENABLED`,
+`SYNC_NPM_PUBLISH_ENABLED`, and `SYNC_NUGET_PUBLISH_ENABLED` must all equal
+the lowercase string `true`. Keep the old `PYPI_PUBLISH_ENABLED` and
+`NPM_PUBLISH_ENABLED` variables unset or false: older workflow runs use them
+and do not record npm upload attempts.
 Credentials and package permissions must also be ready. A missing or
 incomplete release blocks later releases. The
 previous Python-only workflow published `0.1.1`; this does not establish that
@@ -169,6 +172,10 @@ GitHub retains up to 100 pending runs; overflow runs must be rerun. Queue
 order is not source order. Before a new version is assigned, the helper
 requires earlier main push CI to finish and earlier successful release-eligible
 pushes to have complete releases. Successful no-op CI does not need a release.
+A release-eligible CI run strictly before commit `9968cfbe355f30443eab003f6b892a5919123940`
+is bootstrap history: that commit first added CI for all three SDKs.
+Runs at or after it still require a matching release record. Existing release
+receipts and registry files remain subject to verification.
 A newer source cannot release behind the last tag.
 If CI finishes out of order, the newer release **fails safely**: rerun it after
 the earlier release finishes. Failed earlier CI does not publish; if that
