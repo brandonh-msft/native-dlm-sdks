@@ -1,4 +1,4 @@
-# Native DLM SDKs
+# Native Decision Language Model (DLM) SDKs
 
 Idiomatic inline decisions backed by the [System One API](https://docs.typesafe.ai/api/system-one).
 This repository houses language SDKs.
