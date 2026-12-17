@@ -7,10 +7,9 @@ package dependencies. It is not published yet. The approved destination is:
 https://nuget.pkg.github.com/brandonh-msft/index.json
 ```
 
-Publishing remains hard-disabled in `synchronized-publish.yml`. This change
-does not create registry packages, environments, credentials, or releases.
-Do not remove the `false &&` stop or enable repository publishing variables
-without separate authorization.
+Publishing remains disabled until all three release flags are enabled.
+Do not enable repository publishing variables without separate authorization
+and registry setup.
 
 ## CI and release checks
 
@@ -45,7 +44,7 @@ checkout, authenticates to the owner feed, and deletes that configuration when
 the step exits. It never writes credentials into a tracked file. Check package
 visibility after first publication; GitHub Packages starts packages as private.
 
-After separate authorization, remove the hard stop and enable
+After separate authorization and registry setup, enable
 `SYNC_PYPI_PUBLISH_ENABLED`, `SYNC_NPM_PUBLISH_ENABLED`, and
 `SYNC_NUGET_PUBLISH_ENABLED` together. Keep the old `PYPI_PUBLISH_ENABLED` and
 `NPM_PUBLISH_ENABLED` variables unset or false to prevent older workflow runs

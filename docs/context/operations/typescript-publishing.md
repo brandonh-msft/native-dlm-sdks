@@ -1,7 +1,7 @@
 # TypeScript CI and GitHub Packages publishing
 
-> Publishing remains hard-disabled pending separate authorization. The shared
-> workflow now includes all three SDKs. npm and NuGet both use GitHub Packages;
+> Publishing remains disabled until all three release flags are enabled after
+> authorization and registry setup. npm and NuGet both use GitHub Packages;
 > Python continues to use PyPI.
 
 The TypeScript package is `@brandonh-msft/native-dlm` in GitHub Packages.

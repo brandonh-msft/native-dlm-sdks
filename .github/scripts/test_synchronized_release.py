@@ -252,14 +252,29 @@ class SynchronizedReleaseTests(unittest.TestCase):
                 release.registry_inventory([], [], [synced_receipt(legacy=True)])
             release.registry_inventory([], [], [synced_receipt()])
 
-    def test_each_publisher_waits_for_every_preflight_and_publishing_stays_disabled(self) -> None:
+    def test_each_publisher_waits_for_every_preflight_and_publishing_flags(self) -> None:
         workflow = (
             Path(__file__).parent.parent / "workflows" / "synchronized-publish.yml"
         ).read_text(encoding="utf-8")
-        self.assertIn("false &&", workflow)
-        self.assertIn("vars.SYNC_NUGET_PUBLISH_ENABLED == 'true'", workflow)
-        self.assertIn("vars.PYPI_PUBLISH_ENABLED != 'true'", workflow)
-        self.assertIn("vars.NPM_PUBLISH_ENABLED != 'true'", workflow)
+        plan = workflow.split("\n  plan:", 1)[1].split("\n  build:", 1)[0]
+        condition = " ".join(plan.split("if: >-", 1)[1].split("runs-on:", 1)[0].split())
+        self.assertEqual(
+            condition,
+            " && ".join(
+                [
+                    *(
+                        f"vars.SYNC_{registry}_PUBLISH_ENABLED == 'true'"
+                        for registry in ("PYPI", "NPM", "NUGET")
+                    ),
+                    "vars.PYPI_PUBLISH_ENABLED != 'true'",
+                    "vars.NPM_PUBLISH_ENABLED != 'true'",
+                    "github.event.workflow_run.conclusion == 'success'",
+                    "github.event.workflow_run.event == 'push'",
+                    "github.event.workflow_run.head_branch == 'main'",
+                    "github.event.workflow_run.head_repository.full_name == github.repository",
+                ]
+            ),
+        )
         self.assertIn("https://nuget.pkg.github.com/brandonh-msft/index.json", workflow)
         self.assertNotIn("api.nuget.org", workflow)
         for package in release.PACKAGES:
