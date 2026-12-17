@@ -1,10 +1,14 @@
 # Python CI and PyPI publishing
 
+> Publishing remains hard-disabled. The workflow now includes Python, TypeScript,
+> and .NET, but enabling it requires separate authorization and registry setup.
+> Recover interrupted releases with their original version and artifacts first.
+
 The GitHub repository is
 [`brandonh-msft/native-dlm-sdks`](https://github.com/brandonh-msft/native-dlm-sdks).
 The PyPI distribution is `native-dlm`; Python imports use `native_dlm`.
-The TypeScript package is intended for GitHub Packages but is not published yet.
-Every release assigns the same version to both packages.
+TypeScript and .NET target GitHub Packages and are not published yet.
+Every new release assigns the same version to all three packages.
 
 ## What runs
 
@@ -18,7 +22,7 @@ release-helper tests, and a package build.
 | Changed path | Python checks and release eligibility |
 |---|---|
 | `python/**` | Required: SDK, tests, package metadata, lockfile, Python version, license and packaged README |
-| `typescript/**` | Required: both SDK matrices run; both packages release together |
+| `typescript/**`, `dotnet/**` and their build helpers | Required: Python and TypeScript matrices run for synchronized release validation |
 | `.github/workflows/python-ci.yml`, `.github/workflows/synchronized-publish.yml` | Required: Python validation and publishing behavior |
 | `.github/scripts/python_changes.py`, `python_release.py`, their `test_python_*.py` files, `ruff.toml`, `pyrightconfig.json` | Required: Python change detection and release tooling |
 | Root `.editorconfig`, `.gitignore`, `LICENSE` | Required: shared formatting, build inventory and licensing inputs |
@@ -37,15 +41,19 @@ outputs, canceled jobs and failed Python checks cannot produce a passing gate.
 There are no paid inference calls, credentials or PR publishing.
 The checkout and uv caches do not persist credentials or PR-supplied caches.
 
-`synchronized-publish.yml` runs after either SDK's CI completes. It requires
-successful Python and TypeScript CI for the same main-push commit. It checks
-the exact CI attempts, builds both packages from that commit, and assigns one
-version. Unrelated pushes do not publish. It uses trusted workflow scripts,
-not executable artifacts from CI.
+`synchronized-publish.yml` runs after any SDK's CI completes. It requires the
+three aggregate CI checks for the same main-push commit and verifies their
+exact attempts. Python and TypeScript matrices must execute; .NET CI must
+execute when .NET or shared release inputs change. The release build always
+revalidates all three SDKs, including .NET 10 tests and coverage, before
+packing at one version. Unrelated pushes do not publish. Trusted scripts,
+not executable artifacts from CI, drive the release.
 
-Publishing requires both `PYPI_PUBLISH_ENABLED` and `NPM_PUBLISH_ENABLED` to be
-the lowercase string `true`, plus working credentials and permissions for
-both registries. A missing or incomplete release blocks later releases. The
+Publishing is stopped by an explicit `false &&` condition. After separate
+authorization removes that stop, `PYPI_PUBLISH_ENABLED`, `NPM_PUBLISH_ENABLED`,
+and `NUGET_PUBLISH_ENABLED` must all equal the lowercase string `true`.
+Credentials and package permissions must also be ready. A missing or
+incomplete release blocks later releases. The
 previous Python-only workflow published `0.1.1`; this does not establish that
 the new synchronized workflow has been configured or run.
 
@@ -135,15 +143,16 @@ the GitHub Release job has no OIDC publishing permission.
    The workflow never changes main, force-pushes, deletes tags or updates releases.
 4. Update the existing PyPI trusted publisher to the new workflow filename.
    Configure GitHub Packages as described in the
-   [TypeScript publishing guide](typescript-publishing.md). Only after both
-   registries and protections are ready, set repository Actions variables
-   **PYPI_PUBLISH_ENABLED=true** and **NPM_PUBLISH_ENABLED=true**.
+   [TypeScript publishing guide](typescript-publishing.md) and
+   [NuGet publishing guide](dotnet-publishing.md). Do not remove the hard stop
+   or enable publishing without separate authorization. After approval, all
+   three publishing variables and registry protections must be ready together.
 
 ## Version and retry rules
 
 With unchanged source versions, the next release increments the patch after
-the highest recorded release. A version bump in either source manifest
-requests that exact version for both packages. Conflicting, previously used,
+the highest recorded release. A version bump in any source manifest
+requests that exact version for all three packages. Conflicting, previously used,
 or downgraded versions stop the release. Builds receive the shared version
 without changing the source commit. The workflow records an annotated
 **synchronized-vX.Y.Z** tag, reruns checks, and validates the Python wheel
@@ -170,7 +179,7 @@ main or the version ledger.
 | Failure or rerun | Required behavior |
 |---|---|
 | Same source already tagged | Reuse its shared version and original artifact; never allocate another patch |
-| Only one registry accepted the release | Rerun the original release to complete the other registry at the same version |
+| Only some packages published | Rerun the original release to complete the missing packages at the same version |
 | Tag API response lost | Rerun; discover the existing immutable tag before allocating |
 | Some files uploaded | Verify existing filename/SHA-256 pairs, upload missing files, then verify completeness |
 | Upload succeeded but PyPI metadata is delayed | Poll read-only metadata for up to 120 seconds; fail if both matching files are still not visible |
@@ -179,7 +188,7 @@ main or the version ledger.
 | Artifact expired or unavailable | Stop; restore the exact retained bytes from a verified backup, not a rebuilt substitute |
 | Network/OIDC/upload error | Fail visibly; resolve it and rerun the original release, not a new version |
 | Main rewritten or source older than last release | Stop; no tag or package overwrite |
-| GitHub Release missing after both uploads | Rerun the original workflow; create the release using its existing tag and verified artifacts |
+| GitHub Release missing after all uploads | Rerun the original workflow; create the release using its existing tag and verified artifacts |
 | GitHub Release response lost | Read the release by tag on retry; reuse it only if its metadata matches the release record |
 | Existing GitHub Release conflicts | Stop; do not edit, delete or replace it |
 
@@ -206,8 +215,8 @@ remain single reads.
 ## GitHub Releases
 
 The synchronized workflow creates a published, non-prerelease GitHub Release
-only after both registries verify their uploads. Its `synchronized-vX.Y.Z` tag
-points to the tested commit, and its notes contain hashes for both packages.
+only after all three packages verify their uploads. Its `synchronized-vX.Y.Z` tag
+points to the tested commit, and its notes contain hashes for all packages.
 It does not upload GitHub release assets or mark the release as latest.
 
 The step checks for an existing release before creating one. Matching releases

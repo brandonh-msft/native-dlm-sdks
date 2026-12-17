@@ -75,8 +75,6 @@ def test_unrelated_documentation_does_not_release_python() -> None:
     [
         [],
         ["README.md", "docs/context/operations/testing.md"],
-        ["dotnet/src/Client.cs", "dotnet/README.md"],
-        [".github/workflows/dotnet-ci.yml", ".github/dependabot.yml"],
         ["python-not-an-sdk/README.md"],
     ],
 )
@@ -84,8 +82,15 @@ def test_unrelated_sdk_and_documentation_changes_skip_python(paths: list[str]) -
     assert not changes.affects_python(paths)
 
 
-def test_typescript_release_inputs_run_python_matrix_without_python_eligibility() -> None:
-    paths = ["typescript/package.json"]
+@pytest.mark.parametrize(
+    "paths",
+    [
+        ["typescript/package.json"],
+        ["dotnet/src/Client.cs", "dotnet/README.md"],
+        [".github/workflows/dotnet-ci.yml", ".github/dependabot.yml"],
+    ],
+)
+def test_other_sdk_inputs_run_python_matrix_without_python_eligibility(paths: list[str]) -> None:
     assert changes.affects_python(paths)
     assert not changes.release_eligible(paths)
 
@@ -114,7 +119,7 @@ def test_unrelated_diff_outputs_explicit_false(
 ) -> None:
     output = tmp_path / "output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
-    with io.TextIOWrapper(io.BytesIO(b"docs/guide.md\0dotnet/src/Client.cs\0")) as stdin:
+    with io.TextIOWrapper(io.BytesIO(b"docs/guide.md\0README.md\0")) as stdin:
         monkeypatch.setattr("sys.stdin", stdin)
         changes.main()
     assert output.read_text() == "python=false\nrelease=false\n"

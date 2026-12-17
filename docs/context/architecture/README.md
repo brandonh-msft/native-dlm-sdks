@@ -1,6 +1,7 @@
 # Architecture
 
-The declared components are `python/src/native_dlm` and `typescript/src`.
+The declared components are `python/src/native_dlm`, `typescript/src`, and
+`dotnet/src/NativeDlm`.
 Each component owns its package and build configuration.
 
 | First file | Responsibility |
@@ -60,3 +61,13 @@ client rejects redirects and does not retry decisions. Offline tests cover the
 wire format, credential handling, validation, and HTTP behavior.
 See [TypeScript CI and publishing](../operations/typescript-publishing.md) for
 the release gate and npm setup.
+
+## .NET
+
+`dotnet/src/NativeDlm` provides asynchronous calls using `HttpClient` and an
+injected token callback for Foundry, with no Azure package dependency. It returns
+the original selected choice and rejects changes to that choice during a
+request. Tests use an in-memory HTTP handler. The shared release workflow
+packs it at the same version as Python and TypeScript and verifies its
+GitHub Packages bytes before completing a release. Publishing remains disabled.
+See [.NET CI and publishing](../operations/dotnet-publishing.md).

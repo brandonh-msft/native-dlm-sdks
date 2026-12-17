@@ -32,6 +32,8 @@ class TypeScriptChangesTests(unittest.TestCase):
     def test_python_and_sync_inputs_run_typescript_matrix_without_eligibility(self) -> None:
         for path in [
             "python/src/native_dlm/client.py",
+            "dotnet/src/NativeDlm/Decider.cs",
+            ".github/workflows/dotnet-ci.yml",
             "LICENSE",
             ".github/scripts/python_release.py",
             ".github/scripts/release_changes.py",

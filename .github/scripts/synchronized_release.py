@@ -11,18 +11,24 @@ import re
 import sys
 import time
 import tomllib
+import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
+import nuget_release
 import python_release
 import typescript_release
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping
 
 PROJECT = "native-dlm"
 NPM_PACKAGE = "@brandonh-msft/native-dlm"
 NPM_TARBALL_PREFIX = NPM_PACKAGE.removeprefix("@").replace("/", "-")
 TAG_PREFIX = "synchronized-v"
 BASE_VERSION = (0, 1, 0)
-PACKAGES = ("python", "typescript")
+LEGACY_PACKAGES = ("python", "typescript")
+PACKAGES = (*LEGACY_PACKAGES, "dotnet")
 WORKFLOWS = {
     "python": (".github/workflows/python-ci.yml", "Python checks", "Python release eligible"),
     "typescript": (
@@ -30,6 +36,7 @@ WORKFLOWS = {
         "TypeScript checks",
         "TypeScript release eligible",
     ),
+    "dotnet": (".github/workflows/dotnet-ci.yml", ".NET checks", ".NET release eligible"),
 }
 
 
@@ -75,7 +82,14 @@ def artifact_name(source: str, run_id: int, attempt: int) -> str:
     return f"synchronized-release-{source}-{run_id}-{attempt}"
 
 
+def receipt_packages(receipt: dict[str, Any]) -> tuple[str, ...]:
+    schema = receipt.get("schema")
+    require(type(schema) is int and schema in {1, 2}, "Invalid synchronized record schema.")
+    return LEGACY_PACKAGES if schema == 1 else PACKAGES
+
+
 def validate_receipt(receipt: dict[str, Any]) -> None:
+    packages = receipt_packages(receipt)
     require(
         set(receipt)
         == {
@@ -89,7 +103,7 @@ def validate_receipt(receipt: dict[str, Any]) -> None:
             "packages",
         }
         and type(receipt.get("schema")) is int
-        and receipt.get("schema") == 1
+        and receipt.get("schema") in {1, 2}
         and type(receipt.get("project")) is str
         and receipt.get("project") == PROJECT,
         "Invalid synchronized release record.",
@@ -121,11 +135,11 @@ def validate_receipt(receipt: dict[str, Any]) -> None:
     )
     ci_runs_value = receipt.get("ci_runs")
     require(
-        type(ci_runs_value) is dict and set(cast("dict[str, Any]", ci_runs_value)) == set(PACKAGES),
+        type(ci_runs_value) is dict and set(cast("dict[str, Any]", ci_runs_value)) == set(packages),
         "Invalid synchronized CI run inventory.",
     )
     ci_runs = cast("dict[str, Any]", ci_runs_value)
-    for package in PACKAGES:
+    for package in packages:
         run_value = ci_runs[package]
         require(
             type(run_value) is dict,
@@ -145,7 +159,7 @@ def validate_receipt(receipt: dict[str, Any]) -> None:
     package_records_value = receipt.get("packages")
     require(
         type(package_records_value) is dict
-        and set(cast("dict[str, Any]", package_records_value)) == set(PACKAGES),
+        and set(cast("dict[str, Any]", package_records_value)) == set(packages),
         "A synchronized release must contain every supported package.",
     )
     package_records = cast("dict[str, Any]", package_records_value)
@@ -196,6 +210,19 @@ def validate_receipt(receipt: dict[str, Any]) -> None:
         ),
         "Invalid synchronized TypeScript artifact hash.",
     )
+    if "dotnet" in packages:
+        dotnet = object_value(package_records.get("dotnet"), "Invalid NuGet package record.")
+        files = object_value(dotnet.get("files"), "Invalid NuGet file inventory.")
+        require(
+            set(dotnet) == {"name", "files"}
+            and dotnet.get("name") == nuget_release.PACKAGE
+            and set(files) == {f"{nuget_release.PACKAGE}.{release_version}.nupkg"}
+            and all(
+                type(value) is str and re.fullmatch(r"[a-f0-9]{64}", value)
+                for value in files.values()
+            ),
+            "Invalid synchronized NuGet package record.",
+        )
     require(assigned >= BASE_VERSION, "Release version is below the supported baseline.")
 
 
@@ -208,7 +235,7 @@ def plan_packages(
     source_versions: dict[str, str] | None = None,
     previous_versions: dict[str, str] | None = None,
 ) -> dict[str, Any] | None:
-    """Assign one patch version to both packages when either SDK changed."""
+    """Assign one shared version when any SDK changed."""
     require(
         set(eligible) == set(PACKAGES),
         "Release eligibility must cover every supported SDK.",
@@ -226,28 +253,44 @@ def plan_packages(
         item = existing[0]
         validate_receipt(item)
         return item
-    versions = [
-        version_tuple(item["version"])
-        for item in [*python_records, *typescript_records, *synchronized_records]
-    ]
-    latest = max(versions, default=BASE_VERSION)
     baseline = ".".join(str(part) for part in BASE_VERSION)
     if source_versions is None:
         source_versions = dict.fromkeys(PACKAGES, baseline)
     if previous_versions is None:
         previous_versions = dict.fromkeys(PACKAGES, baseline)
+    assigned = assign_version(
+        PACKAGES,
+        source_versions,
+        previous_versions,
+        (item["version"] for item in [*python_records, *typescript_records, *synchronized_records]),
+    )
+    return {
+        "version": assigned,
+        "source": source,
+        "packages": {package: {"version": assigned} for package in PACKAGES},
+    }
+
+
+def assign_version(
+    packages: tuple[str, ...],
+    current: Mapping[str, str],
+    previous: Mapping[str, str],
+    released_versions: Iterable[str],
+) -> str:
+    """Assign one version from source manifests and already-used versions."""
     require(
-        set(source_versions) == set(PACKAGES) and set(previous_versions) == set(PACKAGES),
+        set(current) == set(packages) and set(previous) == set(packages),
         "Manifest versions must cover every supported SDK.",
     )
-    current_versions = {name: version_tuple(source_versions[name]) for name in PACKAGES}
-    old_versions = {name: version_tuple(previous_versions[name]) for name in PACKAGES}
+    latest = max((version_tuple(version) for version in released_versions), default=BASE_VERSION)
+    current_versions = {name: version_tuple(current[name]) for name in packages}
+    old_versions = {name: version_tuple(previous[name]) for name in packages}
     require(
-        all(current_versions[name] >= old_versions[name] for name in PACKAGES),
+        all(current_versions[name] >= old_versions[name] for name in packages),
         "A source package version was downgraded.",
     )
     requested = {
-        current_versions[name] for name in PACKAGES if current_versions[name] != old_versions[name]
+        current_versions[name] for name in packages if current_versions[name] != old_versions[name]
     }
     require(len(requested) <= 1, "Source manifests request incompatible versions.")
     if requested:
@@ -257,25 +300,23 @@ def plan_packages(
         )
     else:
         selected = (latest[0], latest[1], latest[2] + 1)
-    assigned = ".".join(str(part) for part in selected)
-    return {
-        "version": assigned,
-        "source": source,
-        "packages": {package: {"version": assigned} for package in PACKAGES},
-    }
+    return ".".join(str(part) for part in selected)
 
 
 def github(path: str, payload: dict[str, Any] | None = None) -> dict[str, Any] | list[Any] | None:
     return python_release.github(path, payload)
 
 
-def source_versions(repo: str, source: str) -> dict[str, str]:
+def source_versions(repo: str, source: str, packages: tuple[str, ...] = PACKAGES) -> dict[str, str]:
     require(bool(re.fullmatch(r"[a-f0-9]{40}", source)), "Invalid manifest source SHA.")
     contents: dict[str, str] = {}
     for package, path in (
         ("python", "python/pyproject.toml"),
         ("typescript", "typescript/package.json"),
+        ("dotnet", "dotnet/src/NativeDlm/NativeDlm.csproj"),
     ):
+        if package not in packages:
+            continue
         response = object_value(
             github(f"repos/{repo}/contents/{path}?ref={source}"),
             "Invalid source manifest response.",
@@ -301,12 +342,27 @@ def source_versions(repo: str, source: str) -> dict[str, str]:
         python_project.get("name") == PROJECT and typescript_project.get("name") == NPM_PACKAGE,
         "Source package names do not match supported packages.",
     )
-    return {
+    versions = {
         "python": string_value(python_project.get("version"), "Invalid Python source version."),
         "typescript": string_value(
             typescript_project.get("version"), "Invalid TypeScript source version."
         ),
     }
+    if "dotnet" in packages:
+        text = contents["dotnet"]
+        require(
+            len(text.encode("utf-8")) <= 64_000 and "<!DOCTYPE" not in text,
+            "Invalid .NET source manifest.",
+        )
+        manifest = ET.fromstring(text)  # noqa: S314 -- bounded UTF-8 input without a document type
+        require(
+            manifest.findtext("./PropertyGroup/PackageId") == nuget_release.PACKAGE,
+            "Invalid .NET source package name.",
+        )
+        versions["dotnet"] = string_value(
+            manifest.findtext("./PropertyGroup/Version"), "Invalid .NET source version."
+        )
+    return versions
 
 
 def github_package_request(path: str) -> dict[str, Any] | None:
@@ -417,7 +473,7 @@ def ci_check(repo: str, package: str, run: dict[str, Any]) -> tuple[bool, dict[s
         valid_run(run, repo, workflow_path)
         and run.get("status") == "completed"
         and run.get("conclusion") == "success",
-        "Both SDK CI runs must pass on the same main commit.",
+        "Required SDK CI runs must pass on the same main commit.",
     )
     attempt = run.get("run_attempt")
     require(type(attempt) is int and attempt > 0, "Invalid SDK CI attempt.")
@@ -471,28 +527,24 @@ def ci_eligibility(repo: str, package: str, run: dict[str, Any]) -> bool:
     return ci_check(repo, package, run)[0]
 
 
-def paired_ci_runs(repo: str, trigger: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+def paired_ci_runs(
+    repo: str, trigger: dict[str, Any], packages: tuple[str, ...] = PACKAGES
+) -> tuple[dict[str, Any], ...]:
     source = trigger["head_sha"]
     deadline = time.monotonic() + 1500
     while True:
-        python_run = latest_ci_run(repo, "python", source, trigger)
-        typescript_run = latest_ci_run(repo, "typescript", source, trigger)
-        if (
-            python_run is not None
-            and typescript_run is not None
-            and python_run.get("status") == "completed"
-            and typescript_run.get("status") == "completed"
-        ):
+        runs = [latest_ci_run(repo, package, source, trigger) for package in packages]
+        if all(run is not None and run.get("status") == "completed" for run in runs):
+            completed = tuple(cast("dict[str, Any]", run) for run in runs)
             require(
-                python_run.get("conclusion") == "success"
-                and typescript_run.get("conclusion") == "success",
-                "Both SDK CI runs must pass on the same main commit.",
+                all(run.get("conclusion") == "success" for run in completed),
+                "All required SDK CI runs must pass on the same main commit.",
             )
-            return python_run, typescript_run
+            return completed
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise ReleaseError("Matching SDK CI runs did not both complete within 25 minutes.")
-        print("Waiting for both SDK CI runs to finish for the tested commit.", flush=True)
+            raise ReleaseError("Matching SDK CI runs did not complete within 25 minutes.")
+        print("Waiting for the required SDK CI runs for the tested commit.", flush=True)
         time.sleep(min(15, remaining))
 
 
@@ -566,6 +618,8 @@ def registry_inventory(
     python_records: list[dict[str, Any]],
     typescript_records: list[dict[str, Any]],
     synchronized_records: list[dict[str, Any]],
+    *,
+    include_dotnet: bool = True,
 ) -> None:
     allowed_python = {
         "0.1.0",
@@ -624,6 +678,14 @@ def registry_inventory(
             and set(cast("dict[str, Any]", versions_value)) <= allowed_github_packages,
             "GitHub Packages contains an unrecorded release; reconcile package ownership.",
         )
+    if include_dotnet:
+        allowed_nuget = {
+            item["version"] for item in synchronized_records if "dotnet" in item["packages"]
+        }
+        require(
+            nuget_release.versions() <= allowed_nuget,
+            "GitHub NuGet contains an unrecorded release; reconcile package ownership.",
+        )
 
 
 def verify_history(
@@ -641,11 +703,16 @@ def verify_history(
         if record["version"] == current_version:
             python_release.remote_files(package_record(record, "python"))
             synchronized_typescript_remote(record)
+            nuget_release.remote(record)
         else:
             python_release.remote_files(package_record(record, "python"), complete=True)
             require(
                 synchronized_typescript_remote(record),
                 "An earlier synchronized GitHub Packages release is incomplete.",
+            )
+            require(
+                nuget_release.remote(record),
+                "An earlier synchronized NuGet release is incomplete.",
             )
 
 
@@ -664,9 +731,8 @@ def prior_ci_history(
         "workflow_runs",
     )
     require(len(prior) < 1000, "CI history exceeds the safe inventory limit.")
-    legacy_sources = {
-        item["source"] for item in (python_records if package == "python" else typescript_records)
-    }
+    legacy = {"python": python_records, "typescript": typescript_records}.get(package, [])
+    legacy_sources = {item["source"] for item in legacy}
     synced_sources = {item["source"] for item in synchronized_records}
     for run in prior:
         if run.get("run_number", 0) >= current["run_number"]:
@@ -690,26 +756,32 @@ def prior_ci_history(
 
 
 def plan(repo: str, trigger: dict[str, Any]) -> dict[str, Any] | None:
-    python_run, typescript_run = paired_ci_runs(repo, trigger)
-    python_eligible, python_executed = ci_state(repo, "python", python_run)
-    typescript_eligible, typescript_executed = ci_state(repo, "typescript", typescript_run)
-    eligible = {"python": python_eligible, "typescript": typescript_eligible}
+    source = trigger["head_sha"]
+    synchronized_records = records(repo)
+    current = next((item for item in synchronized_records if item["source"] == source), None)
+    packages = receipt_packages(current) if current else PACKAGES
+    runs = paired_ci_runs(repo, trigger, packages)
+    require(len(runs) == len(packages), "Incomplete SDK CI run inventory.")
+    states = {
+        package: ci_state(repo, package, run) for package, run in zip(packages, runs, strict=True)
+    }
+    eligible = {package: state[0] for package, state in states.items()}
     if not any(eligible.values()):
         return None
     require(
-        python_executed and typescript_executed,
-        "Both SDK CI matrix checks must execute for a synchronized release.",
+        all(
+            executed or (package == "dotnet" and not eligible[package])
+            for package, (_, executed) in states.items()
+        ),
+        "Required SDK CI matrix checks must execute for a synchronized release.",
     )
-    source = trigger["head_sha"]
     comparison = github(f"repos/{repo}/compare/{source}...main")
     require(
         isinstance(comparison, dict) and comparison.get("status") in {"ahead", "identical"},
-        "Both SDKs must be built from a tested source that remains on main.",
+        "All SDKs must be built from a tested source that remains on main.",
     )
     python_records = python_release.records(repo)
     typescript_records = typescript_release.records(repo)
-    synchronized_records = records(repo)
-    current = next((item for item in synchronized_records if item["source"] == source), None)
     for item in synchronized_records:
         if any(
             item["version"] == historical["version"]
@@ -724,10 +796,15 @@ def plan(repo: str, trigger: dict[str, Any]) -> dict[str, Any] | None:
                 "Release source is out of order or main history was rewritten.",
             )
     verify_history(python_records, typescript_records, synchronized_records, current)
-    registry_inventory(python_records, typescript_records, synchronized_records)
+    registry_inventory(
+        python_records,
+        typescript_records,
+        synchronized_records,
+        include_dotnet="dotnet" in packages,
+    )
     if current is not None:
         return current
-    for package, run in (("python", python_run), ("typescript", typescript_run)):
+    for package, run in zip(packages, runs, strict=True):
         prior_ci_history(
             repo,
             package,
@@ -737,9 +814,13 @@ def plan(repo: str, trigger: dict[str, Any]) -> dict[str, Any] | None:
             synchronized_records,
         )
     current_versions = source_versions(repo, source)
-    previous_versions = (
-        source_versions(repo, synchronized_records[-1]["source"]) if synchronized_records else None
-    )
+    previous_versions = None
+    if synchronized_records:
+        previous = synchronized_records[-1]
+        previous_versions = {"dotnet": ".".join(str(part) for part in BASE_VERSION)}
+        previous_versions.update(
+            source_versions(repo, previous["source"], receipt_packages(previous))
+        )
     assigned = plan_packages(
         eligible,
         source,
@@ -753,11 +834,8 @@ def plan(repo: str, trigger: dict[str, Any]) -> dict[str, Any] | None:
     return cast("dict[str, Any]", assigned) | {
         "source_versions": current_versions,
         "ci_runs": {
-            "python": {"id": python_run["id"], "attempt": python_run["run_attempt"]},
-            "typescript": {
-                "id": typescript_run["id"],
-                "attempt": typescript_run["run_attempt"],
-            },
+            package: {"id": run["id"], "attempt": run["run_attempt"]}
+            for package, run in zip(packages, runs, strict=True)
         },
     }
 
@@ -765,10 +843,10 @@ def plan(repo: str, trigger: dict[str, Any]) -> dict[str, Any] | None:
 def verify_local(directory: Path, receipt: dict[str, Any]) -> None:
     validate_receipt(receipt)
     require(
-        {item.name for item in directory.iterdir()} == {"python", "typescript", "release.json"},
+        {item.name for item in directory.iterdir()} == {*receipt_packages(receipt), "release.json"},
         "Synchronized artifact has unexpected contents.",
     )
-    for package in PACKAGES:
+    for package in receipt_packages(receipt):
         package_dir = directory / package
         expected = set(receipt["packages"][package]["files"])
         actual = {item.name for item in package_dir.iterdir()}
@@ -797,7 +875,7 @@ def manifest(directory: Path) -> None:
     assigned = os.environ["RELEASE_VERSION"]
     artifact_run = int(os.environ["GITHUB_RUN_ID"])
     receipt: dict[str, Any] = {
-        "schema": 1,
+        "schema": 2,
         "project": PROJECT,
         "version": assigned,
         "source": source,
@@ -811,6 +889,10 @@ def manifest(directory: Path) -> None:
             "typescript": {
                 "id": int(os.environ["TYPESCRIPT_CI_RUN_ID"]),
                 "attempt": int(os.environ["TYPESCRIPT_CI_RUN_ATTEMPT"]),
+            },
+            "dotnet": {
+                "id": int(os.environ["DOTNET_CI_RUN_ID"]),
+                "attempt": int(os.environ["DOTNET_CI_RUN_ATTEMPT"]),
             },
         },
         "packages": {
@@ -828,6 +910,13 @@ def manifest(directory: Path) -> None:
                 },
                 "name": NPM_PACKAGE,
                 "integrity": "",
+            },
+            "dotnet": {
+                "name": nuget_release.PACKAGE,
+                "files": {
+                    path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                    for path in (directory / "dotnet").iterdir()
+                },
             },
         },
     }
@@ -881,14 +970,19 @@ def reserve(repo: str, run: dict[str, Any], receipt: dict[str, Any]) -> None:
     )
 
 
+def remote_package(receipt: dict[str, Any], package: str) -> bool:
+    if package == "python":
+        return python_release.remote_files(package_record(receipt, package))
+    if package == "typescript":
+        return synchronized_typescript_remote(receipt)
+    require(package == "dotnet", "Unsupported synchronized package.")
+    return nuget_release.remote(receipt)
+
+
 def wait_for_package(receipt: dict[str, Any], package: str) -> None:
     deadline = time.monotonic() + 120
     while True:
-        complete = (
-            python_release.remote_files(package_record(receipt, package))
-            if package == "python"
-            else synchronized_typescript_remote(receipt)
-        )
+        complete = remote_package(receipt, package)
         if complete:
             return
         remaining = deadline - time.monotonic()
@@ -906,7 +1000,7 @@ def create_github_release(repo: str, receipt: dict[str, Any]) -> None:
     tag_name = TAG_PREFIX + receipt["version"]
     hashes = [
         f"- {package}: `{name}` — SHA-256 `{digest}`"
-        for package in PACKAGES
+        for package in receipt_packages(receipt)
         for name, digest in sorted(receipt["packages"][package]["files"].items())
     ]
     body = (
@@ -946,6 +1040,14 @@ def read_receipt(directory: Path) -> dict[str, Any]:
     return receipt
 
 
+def verify_package(receipt: dict[str, Any], package: str) -> None:
+    complete = remote_package(receipt, package)
+    values = {"published": str(complete).lower()}
+    if package == "dotnet":
+        values["present"] = str(package in receipt["packages"]).lower()
+    output(values)
+
+
 def main() -> None:
     command = sys.argv[1]
     if command == "manifest":
@@ -978,10 +1080,13 @@ def main() -> None:
                 "python_ci_run_attempt": chosen["ci_runs"]["python"]["attempt"],
                 "typescript_ci_run_id": chosen["ci_runs"]["typescript"]["id"],
                 "typescript_ci_run_attempt": chosen["ci_runs"]["typescript"]["attempt"],
+                "dotnet_ci_run_id": chosen["ci_runs"].get("dotnet", {}).get("id", ""),
+                "dotnet_ci_run_attempt": chosen["ci_runs"].get("dotnet", {}).get("attempt", ""),
                 "python_source_version": chosen.get("source_versions", {}).get("python", ""),
                 "typescript_source_version": chosen.get("source_versions", {}).get(
                     "typescript", ""
                 ),
+                "dotnet_source_version": chosen.get("source_versions", {}).get("dotnet", ""),
             }
         )
         return
@@ -996,25 +1101,15 @@ def main() -> None:
         return
     current = next((item for item in records(repo) if item == receipt), None)
     require(current is not None, "Artifact has no matching synchronized immutable tag.")
-    if command in {"verify-python", "verify-typescript"}:
-        package = command.removeprefix("verify-")
-        complete = (
-            python_release.remote_files(package_record(receipt, package))
-            if package == "python"
-            else synchronized_typescript_remote(receipt)
-        )
-        output({"published": str(complete).lower()})
+    if command in {f"verify-{package}" for package in PACKAGES}:
+        verify_package(receipt, command.removeprefix("verify-"))
         return
-    if command in {"complete-python", "complete-typescript"}:
+    if command in {f"complete-{package}" for package in PACKAGES}:
         wait_for_package(receipt, command.removeprefix("complete-"))
         return
     if command == "github-release":
-        for package in PACKAGES:
-            complete = (
-                python_release.remote_files(package_record(receipt, package), complete=True)
-                if package == "python"
-                else synchronized_typescript_remote(receipt)
-            )
+        for package in receipt_packages(receipt):
+            complete = remote_package(receipt, package)
             require(complete, f"The {package} upload is incomplete.")
         create_github_release(repo, receipt)
         return
@@ -1033,6 +1128,7 @@ if __name__ == "__main__":
         ValueError,
         OSError,
         http.client.HTTPException,
+        ET.ParseError,
     ) as error:
         message = (
             str(error)

@@ -48,7 +48,10 @@ scale defined by the ordered rubric; provide 1–10 levels.
 
 Use `chooseResult`, `decideResult`, or `scoreResult` to retain the raw answer,
 actual model, and token usage. The service may return a model name different
-from the requested alias.
+from the requested alias. Decoded token counts must be nonnegative safe
+integers. JSON notation such as `1.0` and `1e0` is accepted as `1`; JavaScript's
+JSON parser does not retain the original notation and may round numbers before
+validation.
 
 ## Microsoft Foundry
 

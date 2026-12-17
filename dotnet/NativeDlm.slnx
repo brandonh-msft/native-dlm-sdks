@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/examples/">
+    <Project Path="examples/NativeDlm.Example/NativeDlm.Example.csproj" />
+    <Project Path="examples/NativeDlm.FoundryExample/NativeDlm.FoundryExample.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/NativeDlm/NativeDlm.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/NativeDlm.Tests/NativeDlm.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -151,6 +151,9 @@ if selected == billing_option:
     print("Send to billing")
 ```
 
+If the selected object's key or description changes during the request,
+`choose` and `choose_result` raise `ValueError` rather than return a mismatched object.
+
 `decide` returns `probability >= threshold`: at the default threshold an exact
 0.5 is **True**, not an abstention. Choose a policy appropriate to your risk.
 Use `decide_result` if you need to handle uncertainty explicitly.
