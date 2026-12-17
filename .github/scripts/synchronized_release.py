@@ -27,6 +27,8 @@ NPM_PACKAGE = "@brandonh-msft/native-dlm"
 NPM_TARBALL_PREFIX = NPM_PACKAGE.removeprefix("@").replace("/", "-")
 TAG_PREFIX = "synchronized-v"
 BASE_VERSION = (0, 1, 0)
+# First main commit with CI for all three supported SDKs.
+THREE_SDK_CI_START = "9968cfbe355f30443eab003f6b892a5919123940"
 LEGACY_PACKAGES = ("python", "typescript")
 PACKAGES = (*LEGACY_PACKAGES, "dotnet")
 WORKFLOWS = {
@@ -749,8 +751,15 @@ def prior_ci_history(
             else ci_eligibility(repo, package, run)
         )
         if eligible:
+            if run["head_sha"] in legacy_sources | synced_sources:
+                continue
+            boundary = github(f"repos/{repo}/compare/{THREE_SDK_CI_START}...{current['head_sha']}")
+            historical = github(f"repos/{repo}/compare/{run['head_sha']}...{THREE_SDK_CI_START}")
             require(
-                run["head_sha"] in legacy_sources | synced_sources,
+                isinstance(boundary, dict)
+                and boundary.get("status") in {"ahead", "identical"}
+                and isinstance(historical, dict)
+                and historical.get("status") == "ahead",
                 f"Earlier successful {package} CI has no verified release; reconcile it first.",
             )
 
@@ -1048,6 +1057,61 @@ def verify_package(receipt: dict[str, Any], package: str) -> None:
     output(values)
 
 
+def npm_upload_attempted(repo: str, version: str) -> bool:
+    """Treat an interrupted upload as uncertain until the registry confirms its bytes."""
+    version_tuple(version)
+    runs = python_release.pages(
+        f"repos/{repo}/actions/workflows/synchronized-publish.yml/runs"
+        "?event=workflow_run&per_page=100",
+        "workflow_runs",
+    )
+    require(len(runs) < 1000, "Release workflow history exceeds the safe inventory limit.")
+    current_run = int(os.environ["GITHUB_RUN_ID"])
+    current_attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+    for run in runs:
+        run_id = run.get("id")
+        attempts = run.get("run_attempt")
+        require(
+            type(run_id) is int and run_id > 0 and type(attempts) is int and 0 < attempts <= 100,
+            "Invalid release workflow history.",
+        )
+        attempts = cast("int", attempts)
+        for attempt in range(1, attempts + 1):
+            if run_id == current_run and attempt == current_attempt:
+                continue
+            jobs = python_release.pages(
+                f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100",
+                "jobs",
+            )
+            for job in jobs:
+                if job.get("name") != f"Publish npm {version}":
+                    continue
+                steps = job.get("steps")
+                require(type(steps) is list, "Invalid npm publisher job history.")
+                steps = cast("list[dict[str, Any]]", steps)
+                for step in steps:
+                    if (
+                        step.get("name") == "Publish with scoped GitHub Packages token"
+                        and step.get("conclusion") != "skipped"
+                    ):
+                        return True
+    return False
+
+
+def verify_command(repo: str, receipt: dict[str, Any], command: str) -> None:
+    if command != "prepublish-typescript":
+        verify_package(receipt, command.removeprefix("verify-"))
+        return
+    complete = remote_package(receipt, "typescript")
+    if not complete:
+        require(
+            not npm_upload_attempted(repo, receipt["version"]),
+            "An npm upload may already have occurred; "
+            "reconcile registry visibility before retrying.",
+        )
+    output({"published": str(complete).lower()})
+
+
 def main() -> None:
     command = sys.argv[1]
     if command == "manifest":
@@ -1101,8 +1165,8 @@ def main() -> None:
         return
     current = next((item for item in records(repo) if item == receipt), None)
     require(current is not None, "Artifact has no matching synchronized immutable tag.")
-    if command in {f"verify-{package}" for package in PACKAGES}:
-        verify_package(receipt, command.removeprefix("verify-"))
+    if command in {*(f"verify-{package}" for package in PACKAGES), "prepublish-typescript"}:
+        verify_command(repo, receipt, command)
         return
     if command in {f"complete-{package}" for package in PACKAGES}:
         wait_for_package(receipt, command.removeprefix("complete-"))

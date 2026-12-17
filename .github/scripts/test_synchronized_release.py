@@ -266,6 +266,9 @@ class SynchronizedReleaseTests(unittest.TestCase):
             )[0]
             for required in release.PACKAGES:
                 self.assertIn(f"needs.verify-{required}.result == 'success'", job)
+            self.assertIn("!cancelled()", job)
+            self.assertIn("needs.build.result != 'cancelled'", job)
+            self.assertIn("needs.reserve.result != 'cancelled'", job)
         dotnet_job = workflow.split("\n  publish-dotnet:", 1)[1].split("\n  verify-dotnet:", 1)[0]
         self.assertIn("needs.verify-dotnet.outputs.present == 'true'", dotnet_job)
         verify_dotnet = workflow.split("\n  verify-dotnet:", 1)[1].split(
@@ -273,6 +276,9 @@ class SynchronizedReleaseTests(unittest.TestCase):
         )[0]
         self.assertIn("present: ${{ steps.verify.outputs.present }}", verify_dotnet)
         final_job = workflow.split("\n  github-release:", 1)[1]
+        self.assertIn("!cancelled()", final_job)
+        self.assertIn("needs.build.result != 'cancelled'", final_job)
+        self.assertIn("needs.reserve.result != 'cancelled'", final_job)
         self.assertIn("needs.publish-dotnet.result == 'success'", final_job)
         self.assertIn("needs.publish-dotnet.result == 'skipped'", final_job)
         self.assertIn("needs.verify-dotnet.result == 'success'", final_job)
@@ -664,6 +670,60 @@ class SynchronizedReleaseTests(unittest.TestCase):
         self.assertIn("if: needs.verify-python.outputs.published == 'false'", action)
         self.assertNotIn("steps.verify.outputs.published", action)
 
+    def test_npm_recheck_uses_current_registry_state_and_blocks_uncertain_uploads(self) -> None:
+        receipt = synced_receipt()
+        with (
+            patch.object(
+                release, "trigger_context", return_value=("owner/repo", {"head_sha": SOURCE})
+            ),
+            patch.object(release, "read_receipt", return_value=receipt),
+            patch.object(release, "records", return_value=[receipt]),
+            patch.object(release, "remote_package", return_value=True) as remote,
+            patch.object(release, "npm_upload_attempted", return_value=True) as attempted,
+            patch.object(release, "output") as output,
+            patch("sys.argv", ["synchronized_release.py", "prepublish-typescript", "dist"]),
+        ):
+            release.main()
+            output.assert_called_once_with({"published": "true"})
+            attempted.assert_not_called()
+            remote.return_value = False
+            with self.assertRaisesRegex(release.ReleaseError, "may already have occurred"):
+                release.main()
+            attempted.return_value = False
+            release.main()
+            self.assertEqual(output.call_args.args[0], {"published": "false"})
+
+    def test_npm_upload_history_checks_all_attempts_and_uncertain_results(self) -> None:
+        runs = [{"id": 123, "run_attempt": 2}, {"id": 456, "run_attempt": 1}]
+        job = {
+            "name": "Publish npm 0.1.1",
+            "steps": [
+                {"name": "Publish with scoped GitHub Packages token", "conclusion": "skipped"}
+            ],
+        }
+
+        def pages(path: str, _key: str) -> list[dict[str, Any]]:
+            return runs if "/workflows/" in path else [job]
+
+        with (
+            patch.dict(os.environ, {"GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "2"}),
+            patch.object(release.python_release, "pages", side_effect=pages),
+        ):
+            self.assertFalse(release.npm_upload_attempted("owner/repo", "0.1.1"))
+            for conclusion in ("success", "failure", "cancelled", None):
+                job["steps"][0]["conclusion"] = conclusion
+                self.assertTrue(release.npm_upload_attempted("owner/repo", "0.1.1"))
+
+    def test_npm_publisher_uses_recheck_output(self) -> None:
+        workflow = (
+            Path(__file__).parent.parent / "workflows" / "synchronized-publish.yml"
+        ).read_text(encoding="utf-8")
+        job = workflow.split("  publish-typescript:", 1)[1].split("  publish-dotnet:", 1)[0]
+        self.assertIn("name: Publish npm ${{ needs.plan.outputs.version }}", job)
+        self.assertIn("synchronized_release.py prepublish-typescript dist", job)
+        self.assertIn("if: steps.recheck.outputs.published == 'false'", job)
+        self.assertLess(job.index("prepublish-typescript"), job.index('npm publish "dist/'))
+
     def test_tag_inventory_uses_real_list_capable_wrapper(self) -> None:
         receipt = synced_receipt()
         refs = [
@@ -730,7 +790,10 @@ class SynchronizedReleaseTests(unittest.TestCase):
         def pages(path: str, _key: str) -> list[dict[str, Any]]:
             return [job] if "/jobs?" in path else [prior]
 
-        with patch.object(release.python_release, "pages", side_effect=pages):
+        with (
+            patch.object(release.python_release, "pages", side_effect=pages),
+            patch.object(release, "github", return_value={"status": "identical"}),
+        ):
             release.prior_ci_history(
                 "owner/repo",
                 "python",
@@ -741,8 +804,48 @@ class SynchronizedReleaseTests(unittest.TestCase):
             )
             with self.assertRaises(release.ReleaseError):
                 release.prior_ci_history(
-                    "owner/repo", "python", {"workflow_id": 7, "run_number": 2}, [], [], []
+                    "owner/repo",
+                    "python",
+                    {"workflow_id": 7, "run_number": 2, "head_sha": SOURCE},
+                    [],
+                    [],
+                    [],
                 )
+
+    def test_unreleased_legacy_ci_is_exempt_only_before_three_sdk_boundary(self) -> None:
+        prior = {
+            "id": 100,
+            "run_number": 1,
+            "head_sha": OTHER,
+            "event": "push",
+            "head_branch": "main",
+            "head_repository": {"full_name": "owner/repo"},
+            "path": ".github/workflows/typescript-ci.yml",
+            "status": "completed",
+            "conclusion": "success",
+        }
+        current = {"workflow_id": 7, "run_number": 2, "head_sha": SOURCE}
+        with (
+            patch.object(release.python_release, "pages", return_value=[prior]),
+            patch.object(release, "ci_eligibility", return_value=True),
+            patch.object(release, "github", side_effect=[{"status": "ahead"}, {"status": "ahead"}]),
+        ):
+            release.prior_ci_history("owner/repo", "typescript", current, [], [], [])
+        for boundary, historical in [
+            ("ahead", "identical"),
+            ("ahead", "behind"),
+            ("diverged", "ahead"),
+        ]:
+            with (
+                self.subTest(boundary=boundary, historical=historical),
+                patch.object(release.python_release, "pages", return_value=[prior]),
+                patch.object(release, "ci_eligibility", return_value=True),
+                patch.object(
+                    release, "github", side_effect=[{"status": boundary}, {"status": historical}]
+                ),
+                self.assertRaisesRegex(release.ReleaseError, "no verified release"),
+            ):
+                release.prior_ci_history("owner/repo", "typescript", current, [], [], [])
 
     def test_python_only_change_assigns_the_same_version_to_both_packages(self) -> None:
         chosen = release.plan_packages(eligibility(python=True), SOURCE, [], [], [])

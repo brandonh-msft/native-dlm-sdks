@@ -7,6 +7,8 @@
 The TypeScript package is `@brandonh-msft/native-dlm` in GitHub Packages.
 It is not published yet. Every new release publishes Python, TypeScript, and
 .NET at the same version; never publish one package independently.
+TypeScript CI also runs for merge queue entries and compares the merge group's
+base and head commits to select checks.
 
 ## Before enabling
 
@@ -49,6 +51,9 @@ the tested source, records immutable artifacts, and verifies registry contents.
 If only some packages publish, recover the others at the same version
 before assigning a new version. Never overwrite an existing version or
 rebuild an expired artifact to replace its recorded bytes.
+Before npm upload, the publisher checks the registry again. If an earlier
+upload was attempted but the package is not yet visible, it stops instead of
+uploading again. Resolve the registry state before retrying.
 
 If an earlier CI run or release is still in progress, wait for it to finish,
 then rerun the later synchronized release. Process waiting releases in commit

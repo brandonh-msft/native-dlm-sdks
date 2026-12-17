@@ -11,6 +11,14 @@ import typescript_changes as changes
 
 
 class TypeScriptChangesTests(unittest.TestCase):
+    def test_merge_queue_uses_merge_group_base_and_head(self) -> None:
+        workflow = (Path(__file__).parent.parent / "workflows" / "typescript-ci.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("  merge_group:\n    types: [checks_requested]", workflow)
+        self.assertIn("github.event.merge_group.base_sha", workflow)
+        self.assertIn("github.event.merge_group.head_sha", workflow)
+
     def test_typescript_distribution_changes_are_release_eligible(self) -> None:
         self.assertTrue(changes.affects_typescript(["typescript/src/client.ts"]))
         self.assertTrue(changes.needs_checks(["typescript/src/client.ts"]))

@@ -182,7 +182,8 @@ jobs:
   publish-python:
     needs: [plan, build, reserve, verify-python, verify-typescript, verify-dotnet]
     if: >-
-      always() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      needs.build.result != 'cancelled' && needs.reserve.result != 'cancelled' &&
       (needs.plan.outputs.existing == 'true' || needs.reserve.result == 'success') &&
       needs.verify-python.result == 'success' && needs.verify-typescript.result == 'success' &&
       needs.verify-dotnet.result == 'success'
@@ -223,9 +224,11 @@ jobs:
         run: python3 .github/scripts/synchronized_release.py complete-python dist
 
   publish-typescript:
+    name: Publish npm ${{ needs.plan.outputs.version }}
     needs: [plan, build, reserve, verify-python, verify-typescript, verify-dotnet]
     if: >-
-      always() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      needs.build.result != 'cancelled' && needs.reserve.result != 'cancelled' &&
       (needs.plan.outputs.existing == 'true' || needs.reserve.result == 'success') &&
       needs.verify-python.result == 'success' && needs.verify-typescript.result == 'success' &&
       needs.verify-dotnet.result == 'success'
@@ -254,8 +257,13 @@ jobs:
         with:
           node-version: "26"
           package-manager-cache: false
+      - id: recheck
+        name: Recheck npm immediately before upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/synchronized_release.py prepublish-typescript dist
       - name: Publish with scoped GitHub Packages token
-        if: needs.verify-typescript.outputs.published == 'false'
+        if: steps.recheck.outputs.published == 'false'
         env:
           PACKAGE: ${{ needs.plan.outputs.version }}
           NPM_CONFIG_REGISTRY: https://npm.pkg.github.com
@@ -271,7 +279,8 @@ jobs:
   publish-dotnet:
     needs: [plan, build, reserve, verify-python, verify-typescript, verify-dotnet]
     if: >-
-      always() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      needs.build.result != 'cancelled' && needs.reserve.result != 'cancelled' &&
       (needs.plan.outputs.existing == 'true' || needs.reserve.result == 'success') &&
       needs.verify-python.result == 'success' && needs.verify-typescript.result == 'success' &&
       needs.verify-dotnet.result == 'success' && needs.verify-dotnet.outputs.present == 'true'
@@ -411,9 +420,10 @@ jobs:
         run: python3 .github/scripts/synchronized_release.py verify-python dist
 
   github-release:
-    needs: [plan, publish-python, publish-typescript, publish-dotnet, verify-python, verify-typescript, verify-dotnet]
+    needs: [plan, build, reserve, publish-python, publish-typescript, publish-dotnet, verify-python, verify-typescript, verify-dotnet]
     if: >-
-      always() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      needs.build.result != 'cancelled' && needs.reserve.result != 'cancelled' &&
       needs.publish-python.result == 'success' && needs.publish-typescript.result == 'success' &&
       (needs.publish-dotnet.result == 'success' ||
        (needs.publish-dotnet.result == 'skipped' && needs.verify-dotnet.result == 'success' &&

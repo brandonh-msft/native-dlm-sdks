@@ -169,6 +169,10 @@ GitHub retains up to 100 pending runs; overflow runs must be rerun. Queue
 order is not source order. Before a new version is assigned, the helper
 requires earlier main push CI to finish and earlier successful release-eligible
 pushes to have complete releases. Successful no-op CI does not need a release.
+A release-eligible CI run strictly before commit `9968cfbe355f30443eab003f6b892a5919123940`
+is bootstrap history: that commit first added CI for all three SDKs.
+Runs at or after it still require a matching release record. Existing release
+receipts and registry files remain subject to verification.
 A newer source cannot release behind the last tag.
 If CI finishes out of order, the newer release **fails safely**: rerun it after
 the earlier release finishes. Failed earlier CI does not publish; if that
