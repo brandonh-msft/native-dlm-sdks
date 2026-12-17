@@ -1,14 +1,12 @@
 # Native DLM SDKs
 
-[![PyPI version](https://img.shields.io/pypi/v/native-dlm)](https://pypi.org/project/native-dlm/)
-
 Idiomatic inline decisions backed by the [System One API](https://docs.typesafe.ai/api/system-one).
 This repository houses language SDKs.
 
 | SDK | Package / import | Documentation | Build and test |
 |---|---|---|---|
-| Python 3.13+ | `native-dlm` / `native_dlm` | [Usage and API](python/README.md) | [![Python CI](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/python-ci.yml/badge.svg?branch=main)](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/python-ci.yml?query=branch%3Amain) |
-| TypeScript / Node 20+ | `@brandonh-msft/native-dlm` | [Usage and API](typescript/README.md) | [![TypeScript CI](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/typescript-ci.yml/badge.svg?branch=main)](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/typescript-ci.yml?query=branch%3Amain) |
+| Python 3.13+<br>[![PyPI version](https://img.shields.io/pypi/v/native-dlm)](https://pypi.org/project/native-dlm/) | `native-dlm` / `native_dlm` | [Usage and API](python/README.md) | [![Python CI](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/python-ci.yml/badge.svg?branch=main)](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/python-ci.yml?query=branch%3Amain) |
+| TypeScript / Node 22+ | `@brandonh-msft/native-dlm` | [Usage and API](typescript/README.md) | [![TypeScript CI](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/typescript-ci.yml/badge.svg?branch=main)](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/typescript-ci.yml?query=branch%3Amain) |
 | .NET 10 | `NativeDlm` | [Usage and API](dotnet/README.md) | [![.NET CI](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/dotnet-ci.yml/badge.svg?branch=main)](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/dotnet-ci.yml?query=branch%3Amain) |
 
 The TypeScript and .NET packages are not yet published to GitHub Packages.
@@ -54,7 +52,7 @@ pnpm --dir typescript coverage
 pnpm --dir typescript build
 ```
 
-CI checks Node 20, 22, 24, and 26. Foundry needs Node 22 or later.
+CI checks Node 22, 24, and 26.
 For .NET, run from `dotnet` so `global.json` selects only the .NET 10 SDK:
 
 ```powershell

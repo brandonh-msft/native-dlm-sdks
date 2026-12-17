@@ -30,8 +30,8 @@ python -m unittest discover -s .github/scripts -p "test_synchronized_release.py"
 ```
 
 The TypeScript coverage gate requires 80% in each reported category. Tests use
-mock responses and fake Azure credentials. CI tests Node 20,
-22, 24, and 26; Foundry tests require Node 22 or later. Release-helper tests
+mock responses and fake Azure credentials. CI tests Node 22, 24, and 26.
+Foundry tests run on Node 22 or later. Release-helper tests
 mock GitHub and npm metadata and do not publish packages.
 
 ## Python
