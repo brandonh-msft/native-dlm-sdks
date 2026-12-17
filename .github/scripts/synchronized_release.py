@@ -1104,9 +1104,11 @@ def check_npm_attempts(repo: str, receipt: dict[str, Any]) -> None:
     if receipt["schema"] == 1:
         attempts.add(f"synchronized-npm-legacy-v{receipt['version']}-{receipt['source']}")
     approved = set(filter(None, os.environ.get("NPM_CONFIRMED_ABSENT_ATTEMPTS", "").split(",")))
+    unconfirmed = attempts - approved
     require(
-        not attempts - approved,
-        "An npm upload may already have occurred; reconcile registry visibility before retrying.",
+        not unconfirmed,
+        "An npm upload may already have occurred; reconcile registry visibility before retrying. "
+        f"Unconfirmed attempts: {','.join(sorted(unconfirmed))}",
     )
 
 

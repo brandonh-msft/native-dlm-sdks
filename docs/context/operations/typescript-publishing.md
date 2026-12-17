@@ -71,7 +71,10 @@ enable publishing or change the original release receipt.
 
 For a schema-1 release, older workflow runs did not record npm attempts. Also
 include `synchronized-npm-legacy-v<VERSION>-<SOURCE_SHA>` in the variable after
-confirming that no older run uploaded the version. Keep the legacy publishing
+confirming that no older run uploaded the version. Instead of rerunning the
+original release workflow, rerun a successful main-push SDK CI run for the
+original source. It triggers the current synchronized workflow, which reuses
+the existing receipt and original artifacts. Keep the legacy publishing
 variables disabled as described in the Python publishing guide; otherwise an
 old workflow can run without creating an attempt tag.
 

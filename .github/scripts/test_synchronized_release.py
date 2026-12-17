@@ -746,21 +746,25 @@ class SynchronizedReleaseTests(unittest.TestCase):
         receipt = synced_receipt()
         first = "synchronized-npm-attempt-v0.1.1-123-1"
         second = "synchronized-npm-attempt-v0.1.1-123-2"
+        third = "synchronized-npm-attempt-v0.1.1-123-3"
         with (
-            patch.object(release, "npm_attempts", return_value={first, second}),
+            patch.object(release, "npm_attempts", return_value={third, first, second}),
             patch.dict(os.environ, {"NPM_CONFIRMED_ABSENT_ATTEMPTS": first}),
-            self.assertRaisesRegex(release.ReleaseError, "may already have occurred"),
         ):
-            release.check_npm_attempts("owner/repo", receipt)
+            with self.assertRaises(release.ReleaseError) as error:
+                release.check_npm_attempts("owner/repo", receipt)
+            self.assertIn(f"Unconfirmed attempts: {second},{third}", str(error.exception))
+            self.assertNotIn(first, str(error.exception))
         legacy = synced_receipt(legacy=True)
         sentinel = f"synchronized-npm-legacy-v0.1.1-{SOURCE}"
         with (
-            patch.object(release, "npm_attempts", return_value=set()),
+            patch.object(release, "npm_attempts", return_value={first}),
             patch.dict(os.environ, {"NPM_CONFIRMED_ABSENT_ATTEMPTS": ""}),
         ):
-            with self.assertRaisesRegex(release.ReleaseError, "may already have occurred"):
+            with self.assertRaises(release.ReleaseError) as error:
                 release.check_npm_attempts("owner/repo", legacy)
-            os.environ["NPM_CONFIRMED_ABSENT_ATTEMPTS"] = sentinel
+            self.assertIn(f"Unconfirmed attempts: {first},{sentinel}", str(error.exception))
+            os.environ["NPM_CONFIRMED_ABSENT_ATTEMPTS"] = f"{first},{sentinel}"
             release.check_npm_attempts("owner/repo", legacy)
 
     def test_npm_publisher_uses_recheck_output(self) -> None:
