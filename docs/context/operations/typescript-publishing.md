@@ -64,10 +64,14 @@ operator must establish that none of the listed attempts uploaded the version,
 including by contacting GitHub if needed. If that cannot be established, stop.
 If confirmed, set the repository variable `NPM_CONFIRMED_ABSENT_ATTEMPTS` to
 the comma-separated exact attempt tag names for this version, with no spaces,
-and rerun the original release. Each new attempt creates a new tag and needs
-its own confirmation if it is also uncertain. Clear the variable after the
-release is verified. Never move or delete attempt tags. This procedure does not
-enable publishing or change the original release receipt.
+and rerun the original release only if it uses the current safeguards.
+For a release run using an older workflow, rerun a successful SDK CI run
+for its original main-push source instead; this triggers the current
+synchronized workflow and reuses the reserved receipt and artifacts.
+Each new attempt creates a new tag and needs its own confirmation if it
+is also uncertain. Clear the variable after the release is verified.
+Never move or delete attempt tags. This procedure does not enable
+publishing or change the original release receipt.
 
 For a schema-1 release, older workflow runs did not record npm attempts. Also
 include `synchronized-npm-legacy-v<VERSION>-<SOURCE_SHA>` in the variable after
