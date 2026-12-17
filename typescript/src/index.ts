@@ -110,10 +110,7 @@ function jsonSnapshot(value: unknown, seen: Set<object>): JsonValue {
   seen.add(value);
   const descriptors = Object.getOwnPropertyDescriptors(value);
   const toJSON = descriptors.toJSON;
-  if (
-    toJSON &&
-    (toJSON.enumerable || !("value" in toJSON) || toJSON.value !== undefined)
-  )
+  if (toJSON && (!("value" in toJSON) || typeof toJSON.value === "function"))
     throw new TypeError();
   let result: JsonValue;
   if (Array.isArray(value)) {
@@ -202,18 +199,16 @@ export class Decider {
         "url must be an HTTPS base URL without credentials, query, or fragment",
       );
     }
-    if (
-      !options ||
-      (options.apiKey === undefined) === (options.credential === undefined)
-    ) {
+    if (!options) {
       throw new TypeError("provide exactly one of apiKey or credential");
     }
-    if (options.apiKey !== undefined && !bearer(options.apiKey))
+    const { apiKey, credential, fetch } = options;
+    if ((apiKey === undefined) === (credential === undefined)) {
+      throw new TypeError("provide exactly one of apiKey or credential");
+    }
+    if (apiKey !== undefined && !bearer(apiKey))
       throw new TypeError("invalid apiKey");
-    if (
-      options.credential !== undefined &&
-      typeof options.credential.getToken !== "function"
-    ) {
+    if (credential !== undefined && typeof credential.getToken !== "function") {
       throw new TypeError("Azure credentials require a token credential");
     }
     if (typeof model !== "string" || !model.trim())
@@ -229,12 +224,13 @@ export class Decider {
     }
     endpoint.pathname =
       endpoint.pathname.replace(/\/+$/, "") +
-      (options.credential
-        ? "/providers/microsoft/v1/systemone"
-        : "/v1/systemone");
+      (credential ? "/providers/microsoft/v1/systemone" : "/v1/systemone");
     this.endpoint = endpoint.toString();
     this.model = model;
-    this.options = { ...options };
+    this.options = {
+      ...(apiKey !== undefined ? { apiKey } : { credential: credential! }),
+      ...(fetch === undefined ? {} : { fetch }),
+    };
     this.timeout = Math.ceil(timeout);
   }
 

@@ -139,6 +139,7 @@ jobs:
         env:
           SOURCE_SHA: ${{ needs.plan.outputs.source }}
           RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+          ARTIFACT_NAME: ${{ needs.plan.outputs.artifact }}
           PYTHON_CI_RUN_ID: ${{ needs.plan.outputs.python_ci_run_id }}
           PYTHON_CI_RUN_ATTEMPT: ${{ needs.plan.outputs.python_ci_run_attempt }}
           TYPESCRIPT_CI_RUN_ID: ${{ needs.plan.outputs.typescript_ci_run_id }}
@@ -175,6 +176,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           NPM_BASELINE_INTEGRITY: ${{ vars.NPM_BASELINE_INTEGRITY }}
+          ARTIFACT_NAME: ${{ needs.plan.outputs.artifact }}
         run: python3 .github/scripts/synchronized_release.py reserve dist
 
   publish-python:

@@ -148,6 +148,64 @@ describe("Decider", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("preserves inherited API-key and fetch options", async () => {
+    const fetch = vi.fn(
+      async (_url: string | URL | Request, init?: RequestInit) => {
+        expect(init?.headers).toMatchObject({
+          Authorization: ["Bearer", "inherited"].join(" "),
+        });
+        return response(noul);
+      },
+    );
+    class Options {
+      get apiKey() {
+        return "inherited";
+      }
+      get fetch() {
+        return fetch;
+      }
+    }
+    const client = new Decider("https://example.test", "model", new Options());
+    await client.decide("?", { state: "" });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it.skipIf(!supportsAzure)(
+    "preserves inherited credential and fetch options",
+    async () => {
+      const credential = {
+        getToken: vi.fn(async () => ({
+          token: "inherited-token",
+          expiresOnTimestamp: Date.now() + 3_600_000,
+        })),
+      };
+      const fetch = vi.fn(
+        async (_url: string | URL | Request, init?: RequestInit) => {
+          expect(init?.headers).toMatchObject({
+            Authorization: ["Bearer", "inherited-token"].join(" "),
+          });
+          return response(noul);
+        },
+      );
+      class Options {
+        get credential() {
+          return credential;
+        }
+        get fetch() {
+          return fetch;
+        }
+      }
+      const client = new Decider(
+        "https://example.test",
+        "model",
+        new Options(),
+      );
+      await client.decide("?", { state: "" });
+      expect(credential.getToken).toHaveBeenCalledOnce();
+      expect(fetch).toHaveBeenCalledOnce();
+    },
+  );
+
   it("retains fractional scores and validates the rubric", async () => {
     const answer = {
       type: "score",
@@ -525,6 +583,54 @@ describe("Decider", () => {
       { state: { nested: "original" } },
     ]);
     expect(getter).not.toHaveBeenCalled();
+  });
+
+  it("preserves non-callable toJSON data in state and score levels", async () => {
+    const level = { toJSON: "level", nested: { toJSON: null } };
+    const state = { toJSON: "label", nested: [{ toJSON: { value: 1 } }] };
+    const fetch = vi.fn(
+      async (_url: string | URL | Request, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        expect(body.state).toEqual(state);
+        expect(body.questions.decision.criteria).toEqual([level]);
+        return response({
+          type: "score",
+          score: 0,
+          confidence: 1,
+          legend: { "0": level },
+          probabilities: { "0": 1 },
+        });
+      },
+    );
+    const client = new Decider("https://example.test", "model", {
+      apiKey: "key",
+      fetch,
+    });
+    expect(await client.score("?", [level], { state })).toBe(0);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("rejects callable and accessor toJSON hooks without invoking them", async () => {
+    const hook = vi.fn(() => "unsafe");
+    const fetch = vi.fn(async () => response(noul));
+    const client = new Decider("https://example.test", "model", {
+      apiKey: "key",
+      fetch,
+    });
+    for (const state of [
+      { toJSON: hook },
+      Object.defineProperty({}, "toJSON", { get: hook }),
+      { nested: { toJSON: hook } },
+    ]) {
+      await expect(client.decide("?", { state })).rejects.toThrow(
+        "Invalid state",
+      );
+    }
+    await expect(
+      client.score("?", [{ toJSON: hook }], { state: "" }),
+    ).rejects.toThrow("Invalid score criteria");
+    expect(hook).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it.each(["key", "description"] as const)(
