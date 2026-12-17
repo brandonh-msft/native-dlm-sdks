@@ -1,7 +1,7 @@
 # Python CI and PyPI publishing
 
-> Publishing remains hard-disabled. The workflow now includes Python, TypeScript,
-> and .NET, but enabling it requires separate authorization and registry setup.
+> Publishing remains disabled until all three release flags and registry settings
+> are configured. Enable them only after authorization and registry setup.
 > Recover interrupted releases with their original version and artifacts first.
 
 The GitHub repository is
@@ -49,10 +49,9 @@ revalidates all three SDKs, including .NET 10 tests and coverage, before
 packing at one version. Unrelated pushes do not publish. Trusted scripts,
 not executable artifacts from CI, drive the release.
 
-Publishing is stopped by an explicit `false &&` condition. After separate
-authorization removes that stop, `SYNC_PYPI_PUBLISH_ENABLED`,
-`SYNC_NPM_PUBLISH_ENABLED`, and `SYNC_NUGET_PUBLISH_ENABLED` must all equal
-the lowercase string `true`. Keep the old `PYPI_PUBLISH_ENABLED` and
+Publishing requires `SYNC_PYPI_PUBLISH_ENABLED`, `SYNC_NPM_PUBLISH_ENABLED`,
+and `SYNC_NUGET_PUBLISH_ENABLED` to all equal the lowercase string `true`.
+Keep the old `PYPI_PUBLISH_ENABLED` and
 `NPM_PUBLISH_ENABLED` variables unset or false: older workflow runs use them
 and do not record npm upload attempts.
 Credentials and package permissions must also be ready. A missing or
@@ -147,8 +146,8 @@ the GitHub Release job has no OIDC publishing permission.
 4. Update the existing PyPI trusted publisher to the new workflow filename.
    Configure GitHub Packages as described in the
    [TypeScript publishing guide](typescript-publishing.md) and
-   [NuGet publishing guide](dotnet-publishing.md). Do not remove the hard stop
-   or enable publishing without separate authorization. After approval, all
+   [NuGet publishing guide](dotnet-publishing.md). Do not enable publishing
+   without separate authorization. After approval, all
    three publishing variables and registry protections must be ready together.
 
 ## Version and retry rules

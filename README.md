@@ -1,16 +1,15 @@
 # Native DLM SDKs
 
 [![PyPI version](https://img.shields.io/pypi/v/native-dlm)](https://pypi.org/project/native-dlm/)
-[![Python CI](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/python-ci.yml/badge.svg?branch=main)](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/python-ci.yml?query=branch%3Amain)
 
 Idiomatic inline decisions backed by the [System One API](https://docs.typesafe.ai/api/system-one).
 This repository houses language SDKs.
 
-| SDK | Package / import | Documentation |
-|---|---|---|
-| Python 3.13+ | `native-dlm` / `native_dlm` | [Usage and API](python/README.md) |
-| TypeScript / Node 20+ | `@brandonh-msft/native-dlm` | [Usage and API](typescript/README.md) |
-| .NET 10 | `NativeDlm` | [Usage and API](dotnet/README.md) |
+| SDK | Package / import | Documentation | Build and test |
+|---|---|---|---|
+| Python 3.13+ | `native-dlm` / `native_dlm` | [Usage and API](python/README.md) | [![Python CI](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/python-ci.yml/badge.svg?branch=main)](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/python-ci.yml?query=branch%3Amain) |
+| TypeScript / Node 20+ | `@brandonh-msft/native-dlm` | [Usage and API](typescript/README.md) | [![TypeScript CI](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/typescript-ci.yml/badge.svg?branch=main)](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/typescript-ci.yml?query=branch%3Amain) |
+| .NET 10 | `NativeDlm` | [Usage and API](dotnet/README.md) | [![.NET CI](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/dotnet-ci.yml/badge.svg?branch=main)](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/dotnet-ci.yml?query=branch%3Amain) |
 
 The TypeScript and .NET packages are not yet published to GitHub Packages.
 
@@ -65,8 +64,8 @@ dotnet pack src\NativeDlm\NativeDlm.csproj -c Release
 ```
 
 All three SDKs release together at the same version. Python uses PyPI;
-TypeScript and .NET use GitHub Packages. Publishing remains hard-disabled
-pending separate authorization and registry configuration. See the
+TypeScript and .NET use GitHub Packages. Publishing remains disabled until
+all release flags and registry settings are configured. See the
 [PyPI setup](docs/context/operations/python-publishing.md) and
 [npm setup](docs/context/operations/typescript-publishing.md) and
 [NuGet setup](docs/context/operations/dotnet-publishing.md)
