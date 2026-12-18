@@ -336,6 +336,242 @@ class SynchronizedReleaseTests(unittest.TestCase):
                 ):
                     release.trigger_context()
 
+    def test_recovery_trigger_requires_original_repository_and_source(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            event = Path(root) / "event.json"
+            env = {
+                "GITHUB_REPOSITORY": release.RECOVERY_REPO,
+                "GITHUB_EVENT_PATH": str(event),
+                "GITHUB_EVENT_NAME": "workflow_dispatch",
+                "GITHUB_REF": "refs/heads/main",
+            }
+            inputs = {"source_sha": release.SYNC_RELEASE_START, "recover_0_1_7": "true"}
+            with patch.dict(os.environ, env):
+                event.write_text(json.dumps({"inputs": inputs}), encoding="utf-8")
+                self.assertEqual(
+                    release.trigger_context(),
+                    (
+                        release.RECOVERY_REPO,
+                        {"head_sha": release.SYNC_RELEASE_START, "recovery": True},
+                    ),
+                )
+                for changed in (
+                    inputs | {"source_sha": SOURCE},
+                    inputs | {"recover_0_1_7": "yes"},
+                    inputs | {"recover_0_1_7": []},
+                ):
+                    event.write_text(json.dumps({"inputs": changed}), encoding="utf-8")
+                    with self.assertRaises(release.ReleaseError):
+                        release.trigger_context()
+                event.write_text(json.dumps({"inputs": inputs}), encoding="utf-8")
+                with (
+                    patch.dict(os.environ, {"GITHUB_REPOSITORY": "owner/repo"}),
+                    self.assertRaises(release.ReleaseError),
+                ):
+                    release.trigger_context()
+
+    def test_recovery_checks_original_receipt_artifact_and_run(self) -> None:
+        receipt = synced_receipt("0.1.7", release.SYNC_RELEASE_START)
+        receipt["artifact_run"] = release.RECOVERY_RUN
+        receipt["artifact"] = release.artifact_name(
+            release.SYNC_RELEASE_START, release.RECOVERY_RUN, 1
+        )
+        run = {
+            "id": release.RECOVERY_RUN,
+            "run_attempt": 1,
+            "path": ".github/workflows/synchronized-publish.yml",
+            "event": "workflow_dispatch",
+            "head_branch": "main",
+            "head_sha": release.RECOVERY_WORKFLOW_SHA,
+            "head_repository": {"full_name": release.RECOVERY_REPO},
+            "status": "completed",
+            "conclusion": "failure",
+        }
+        artifact = {
+            "id": release.RECOVERY_ARTIFACT_ID,
+            "name": receipt["artifact"],
+            "digest": release.RECOVERY_ARTIFACT_DIGEST,
+            "expired": False,
+            "workflow_run": {
+                "id": release.RECOVERY_RUN,
+                "head_sha": release.RECOVERY_WORKFLOW_SHA,
+                "repository_id": 1,
+                "head_repository_id": 1,
+            },
+        }
+        results = {
+            "plan": "success",
+            "build": "success",
+            "reserve": "failure",
+            **dict.fromkeys(
+                (
+                    "verify-python",
+                    "verify-typescript",
+                    "verify-dotnet",
+                    "publish-python",
+                    "Publish npm ${{ needs.plan.outputs.version }}",
+                    "publish-dotnet",
+                    "github-release",
+                ),
+                "skipped",
+            ),
+        }
+        jobs = {
+            "jobs": [
+                {"name": name, "status": "completed", "conclusion": conclusion}
+                for name, conclusion in results.items()
+            ]
+        }
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root)
+            for package in release.PACKAGES:
+                (directory / package).mkdir()
+                for filename in receipt["packages"][package]["files"]:
+                    content = (
+                        b"npm package"
+                        if package == "typescript"
+                        else b"nuget"
+                        if package == "dotnet"
+                        else b"wheel"
+                        if filename.endswith(".whl")
+                        else b"sdist"
+                    )
+                    (directory / package / filename).write_bytes(content)
+            receipt_path = directory / "release.json"
+            receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+            digest = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
+            with patch.object(release, "RECOVERY_RECEIPT_SHA256", digest):
+                verified = release.read_receipt(directory)
+                for responses in (
+                    [run, artifact, jobs],
+                    [run | {"head_sha": OTHER}, artifact, jobs],
+                    [run, artifact | {"digest": "sha256:" + "0" * 64}, jobs],
+                    [run, artifact | {"expired": True}, jobs],
+                    [run, artifact, {"jobs": jobs["jobs"][:-1]}],
+                ):
+                    with (
+                        self.subTest(responses=responses),
+                        patch.object(release, "github", side_effect=responses),
+                    ):
+                        if responses == [run, artifact, jobs]:
+                            release.verify_recovery(release.RECOVERY_REPO, directory, verified)
+                        else:
+                            with self.assertRaises(release.ReleaseError):
+                                release.verify_recovery(release.RECOVERY_REPO, directory, verified)
+                receipt_path.write_text(json.dumps(receipt) + " ", encoding="utf-8")
+                with self.assertRaisesRegex(release.ReleaseError, "exact original"):
+                    release.verify_recovery(release.RECOVERY_REPO, directory, receipt)
+                (directory / "dotnet" / "NativeDlm.0.1.7.nupkg").write_bytes(b"changed")
+                with self.assertRaisesRegex(release.ReleaseError, "bytes do not match"):
+                    release.read_receipt(directory)
+
+    def test_recovery_tag_writes_use_scoped_token_and_restore_read_token(self) -> None:
+        def verify_token(*_args: object) -> dict[str, str]:
+            self.assertEqual(os.environ["GH_TOKEN"], "app-token")
+            return {"sha": "c" * 40}
+
+        with (
+            patch.dict(os.environ, {"GH_TOKEN": "read-token", "RELEASE_APP_TOKEN": "app-token"}),
+            patch.object(release, "github", side_effect=verify_token),
+        ):
+            release.github_tag_write("repos/owner/repo/git/tags", {})
+            self.assertEqual(os.environ["GH_TOKEN"], "read-token")
+            with (
+                patch.object(release, "github", side_effect=release.ReleaseError("failed")),
+                self.assertRaises(release.ReleaseError),
+            ):
+                release.github_tag_write("repos/owner/repo/git/refs", {})
+            self.assertEqual(os.environ["GH_TOKEN"], "read-token")
+
+    def test_recovery_plan_uses_original_artifact_and_rejects_changed_assignment(self) -> None:
+        receipt = synced_receipt("0.1.7", release.SYNC_RELEASE_START)
+        receipt["artifact_run"] = release.RECOVERY_RUN
+        receipt["artifact"] = release.artifact_name(
+            release.SYNC_RELEASE_START, release.RECOVERY_RUN, 1
+        )
+        trigger = {"head_sha": release.SYNC_RELEASE_START, "recovery": True}
+        chosen = {
+            "source": receipt["source"],
+            "version": receipt["version"],
+            "ci_runs": receipt["ci_runs"],
+        }
+        with (
+            patch.object(release, "trigger_context", return_value=(release.RECOVERY_REPO, trigger)),
+            patch.object(release, "read_receipt", return_value=receipt),
+            patch.object(release, "verify_recovery"),
+            patch.object(release, "plan", return_value=chosen) as plan,
+            patch.object(release, "output") as output,
+            patch("sys.argv", ["synchronized_release.py", "plan", "dist"]),
+        ):
+            release.main()
+            self.assertEqual(output.call_args.args[0]["artifact"], receipt["artifact"])
+            self.assertEqual(output.call_args.args[0]["artifact_run"], release.RECOVERY_RUN)
+            self.assertEqual(output.call_args.args[0]["recovery"], "true")
+            plan.return_value = chosen | {"version": "0.1.8"}
+            with self.assertRaisesRegex(release.ReleaseError, "no longer matches"):
+                release.main()
+
+    def test_interrupted_bootstrap_cannot_build_a_replacement_artifact(self) -> None:
+        runs = tuple({"id": index, "run_attempt": 1} for index in range(1, 4))
+        assignment = {"source": release.SYNC_RELEASE_START, "version": "0.1.7"}
+        with (
+            patch.object(release, "records", return_value=[]),
+            patch.object(release, "paired_ci_runs", return_value=runs),
+            patch.object(release, "ci_state", return_value=(True, True)),
+            patch.object(release, "github", return_value={"status": "identical"}),
+            patch.object(release.python_release, "records", return_value=[]),
+            patch.object(release.typescript_release, "records", return_value=[]),
+            patch.object(release, "verify_history"),
+            patch.object(release, "registry_inventory"),
+            patch.object(release, "prior_ci_history"),
+            patch.object(
+                release, "source_versions", return_value=dict.fromkeys(release.PACKAGES, "0.1.0")
+            ),
+            patch.object(release, "plan_packages", return_value=assignment),
+        ):
+            with self.assertRaisesRegex(release.ReleaseError, "must use its original artifact"):
+                release.plan(release.RECOVERY_REPO, {"head_sha": release.SYNC_RELEASE_START})
+            selected = release.plan(
+                release.RECOVERY_REPO, {"head_sha": release.SYNC_RELEASE_START, "recovery": True}
+            )
+            self.assertEqual(selected["version"], "0.1.7")
+
+    def test_recovery_requires_app_token_before_reservation(self) -> None:
+        receipt = synced_receipt("0.1.7", release.SYNC_RELEASE_START)
+        trigger = {"head_sha": release.SYNC_RELEASE_START, "recovery": True}
+        with (
+            patch.object(release, "trigger_context", return_value=(release.RECOVERY_REPO, trigger)),
+            patch.object(release, "read_receipt", return_value=receipt),
+            patch.object(release, "verify_recovery"),
+            patch.object(release, "reserve") as reserve,
+            patch.dict(os.environ, {"RELEASE_APP_TOKEN": ""}),
+            patch("sys.argv", ["synchronized_release.py", "reserve", "dist"]),
+            self.assertRaisesRegex(release.ReleaseError, "App token is required"),
+        ):
+            release.main()
+        reserve.assert_not_called()
+
+    def test_recovery_workflow_reuses_artifact_and_scopes_app_token(self) -> None:
+        workflow = (
+            Path(__file__).parent.parent / "workflows" / "synchronized-publish.yml"
+        ).read_text(encoding="utf-8")
+        plan = workflow.split("\n  plan:", 1)[1].split("\n  build:", 1)[0]
+        build = workflow.split("\n  build:", 1)[1].split("\n  reserve:", 1)[0]
+        reserve = workflow.split("\n  reserve:", 1)[1].split("\n  publish-python:", 1)[0]
+        npm = workflow.split("\n  publish-typescript:", 1)[1].split("\n  publish-dotnet:", 1)[0]
+        self.assertIn("run-id: 50224793010", plan)
+        self.assertIn("needs.plan.outputs.recovery != 'true'", build)
+        self.assertIn("needs.build.result == 'success'", reserve)
+        self.assertIn(
+            "needs.plan.outputs.recovery == 'true' && needs.build.result == 'skipped'", reserve
+        )
+        self.assertIn("run-id: ${{ needs.plan.outputs.artifact_run }}", reserve)
+        for job in (reserve, npm):
+            self.assertIn("permission-contents: write", job)
+            self.assertIn("permission-workflows: write", job)
+            self.assertIn("RELEASE_APP_TOKEN: ${{ steps.recovery-token.outputs.token }}", job)
+        self.assertEqual(workflow.count("actions/create-github-app-token@"), 2)
+
     def test_workflow_run_trigger_still_requires_matching_live_ci(self) -> None:
         run = {
             "id": 123,

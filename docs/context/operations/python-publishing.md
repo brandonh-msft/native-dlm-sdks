@@ -88,6 +88,7 @@ Every action remains pinned to the verified upstream stable release commit:
 | [astral-sh/setup-uv](https://github.com/astral-sh/setup-uv/releases/tag/v10.4.2) | 10.4.2 |
 | [actions/upload-artifact](https://github.com/actions/upload-artifact/releases/tag/v7.0.2) | 7.0.2 |
 | [actions/download-artifact](https://github.com/actions/download-artifact/releases/tag/v8.0.2) | 8.0.2 |
+| [actions/create-github-app-token](https://github.com/actions/create-github-app-token/releases/tag/v3.4.0) | 3.4.0 |
 | [pypa/gh-action-pypi-publish](https://github.com/pypa/gh-action-pypi-publish/releases/tag/v1.14.3) | 1.14.3, already current |
 
 The workflows use GitHub-hosted Ubuntu runners, compatible with the updated
@@ -189,6 +190,49 @@ rather than changing the tested source, weakening tag rules or adding a broad
 token. Limit it to this repository, with Contents and Workflows write access
 and Actions and Packages read access for reservation's planning checks.
 Any integration must retain the existing CI, receipt and registry checks.
+
+### Recover the interrupted 0.1.7 release
+
+The 0.1.7 build in run
+[50224793010](https://github.com/brandonh-msft/native-dlm-sdks/actions/runs/50224793010)
+succeeded, but reservation failed. The exact 403 cause is not confirmed.
+No publisher ran. The retained artifact expires on March 18, 2027; if it is
+missing or expired, stop and investigate rather than rebuilding it.
+
+The recovery option accepts only that run's original artifact and receipt. It
+checks the run, jobs, artifact ID and digest, receipt hash, package hashes,
+original CI attempts, release order, registry inventory and tag state. It
+does not replace the source or relax tag protections. The App credential is
+used only to reserve the tag and record an npm upload attempt; it is not used
+to publish packages. GitHub revokes each installation token when its job ends.
+
+Before recovery, an owner must:
+
+1. [Register a private GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)
+   under the repository owner's account. Disable its webhook. Give it
+   repository permissions Contents and Workflows **read and write**, and
+   Actions and Packages **read-only**. Do not select additional permissions.
+2. Install the App on **only** `brandonh-msft/native-dlm-sdks`. Generate a
+   private key in the App settings. In repository Settings > Secrets and
+   variables > Actions, save the App client ID as variable
+   `RELEASE_APP_CLIENT_ID` and the complete private key as secret
+   `RELEASE_APP_PRIVATE_KEY`. Do not paste the key into chat or commit it.
+   Registry and CI checks continue to use the workflow's `GITHUB_TOKEN`;
+   confirm that token can read the relevant package inventories.
+3. Keep all publishing flags false while investigating the 403. Reconcile
+   the original failed write, existing tag refs and registry state. An
+   absent tag ref alone does not establish that no tag object exists. Do not
+   proceed if any prior write or package upload remains uncertain.
+4. After the recovery change is reviewed and merged and the owner authorizes
+   the retry, enable the three synchronized flags. Manually run
+   `synchronized-publish.yml` on `main` with source
+   `624f2378f439a6bd431203801fde538227aa28fa` and select
+   `recover_0_1_7`. Monitor that single run. On failure, disable the flags
+   and reconcile before any retry.
+
+The App permissions may not fix the 403 if another policy caused it. A
+failure remains a blocker; do not broaden permissions or bypass protection.
+The normal release path does not use this recovery credential.
 
 The entire release workflow is serialized using GitHub's `queue: max`.
 GitHub retains up to 100 pending runs; overflow runs must be rerun. Queue
