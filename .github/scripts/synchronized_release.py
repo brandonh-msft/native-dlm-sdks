@@ -30,6 +30,12 @@ NPM_ATTEMPT_PREFIX = "synchronized-npm-attempt-v"
 BASE_VERSION = (0, 1, 0)
 # First eligible synchronized release source, after the Node 22 support change.
 SYNC_RELEASE_START = "624f2378f439a6bd431203801fde538227aa28fa"
+RECOVERY_REPO = "brandonh-msft/native-dlm-sdks"
+RECOVERY_RUN = 50224793010
+RECOVERY_ARTIFACT_ID = 17194064479
+RECOVERY_WORKFLOW_SHA = "dc12aff99bbd4e8144c07311d1e9bafa3ff625e6"
+RECOVERY_ARTIFACT_DIGEST = "sha256:99d8aad0f29f6ef4898f0fd1c629c9bb6941dd45ce076ea6837fd88444d5d7e8"
+RECOVERY_RECEIPT_SHA256 = "691a4131c365971e1ec49601acdd2294c0200a3141b533e34a1d4fae17bd203f"
 LEGACY_PACKAGES = ("python", "typescript")
 PACKAGES = (*LEGACY_PACKAGES, "dotnet")
 WORKFLOWS = {
@@ -310,6 +316,18 @@ def github(path: str, payload: dict[str, Any] | None = None) -> dict[str, Any] |
     return python_release.github(path, payload)
 
 
+def github_tag_write(path: str, payload: dict[str, Any]) -> dict[str, Any] | list[Any] | None:
+    token = os.environ.get("RELEASE_APP_TOKEN")
+    if not token:
+        return github(path, payload)
+    original = os.environ["GH_TOKEN"]
+    try:
+        os.environ["GH_TOKEN"] = token
+        return github(path, payload)
+    finally:
+        os.environ["GH_TOKEN"] = original
+
+
 def source_versions(repo: str, source: str, packages: tuple[str, ...] = PACKAGES) -> dict[str, str]:
     require(bool(re.fullmatch(r"[a-f0-9]{40}", source)), "Invalid manifest source SHA.")
     contents: dict[str, str] = {}
@@ -426,6 +444,16 @@ def trigger_context() -> tuple[str, dict[str, Any]]:
             type(source) is str and bool(re.fullmatch(r"[a-f0-9]{40}", source)),
             "Manual releases require a full lowercase source SHA.",
         )
+        recovery = inputs.get("recover_0_1_7", "false")
+        require(
+            type(recovery) is str and recovery in {"true", "false"}, "Invalid recovery selection."
+        )
+        if recovery == "true":
+            require(
+                repo == RECOVERY_REPO and source == SYNC_RELEASE_START,
+                "The 0.1.7 recovery requires the original repository and source.",
+            )
+            return repo, {"head_sha": source, "recovery": True}
         return repo, {"head_sha": source}
     require(os.environ["GITHUB_EVENT_NAME"] == "workflow_run", "Invalid release trigger.")
     run = event.get("workflow_run")
@@ -852,8 +880,15 @@ def plan(repo: str, trigger: dict[str, Any]) -> dict[str, Any] | None:
         current_versions,
         previous_versions,
     )
-    require(assigned is not None, "No SDK package is eligible for release.")
-    return cast("dict[str, Any]", assigned) | {
+    if assigned is None:
+        raise ReleaseError("No SDK package is eligible for release.")
+    require(
+        source != SYNC_RELEASE_START
+        or assigned["version"] != "0.1.7"
+        or trigger.get("recovery") is True,
+        "The interrupted 0.1.7 release must use its original artifact.",
+    )
+    return assigned | {
         "source_versions": current_versions,
         "ci_runs": {
             package: {"id": run["id"], "attempt": run["run_attempt"]}
@@ -890,6 +925,87 @@ def verify_local(directory: Path, receipt: dict[str, Any]) -> None:
                 integrity == receipt["packages"]["typescript"]["integrity"],
                 "Synchronized TypeScript integrity does not match the receipt.",
             )
+
+
+def verify_recovery(repo: str, directory: Path, receipt: dict[str, Any]) -> None:
+    expected_artifact = artifact_name(SYNC_RELEASE_START, RECOVERY_RUN, 1)
+    require(
+        repo == RECOVERY_REPO
+        and receipt["source"] == SYNC_RELEASE_START
+        and receipt["version"] == "0.1.7"
+        and receipt["artifact_run"] == RECOVERY_RUN
+        and receipt["artifact"] == expected_artifact
+        and hashlib.sha256((directory / "release.json").read_bytes()).hexdigest()
+        == RECOVERY_RECEIPT_SHA256,
+        "Recovery requires the exact original 0.1.7 receipt.",
+    )
+    run = object_value(
+        github(f"repos/{repo}/actions/runs/{RECOVERY_RUN}/attempts/1"),
+        "Invalid original release run.",
+    )
+    require(
+        run.get("id") == RECOVERY_RUN
+        and run.get("run_attempt") == 1
+        and run.get("path") == ".github/workflows/synchronized-publish.yml"
+        and run.get("event") == "workflow_dispatch"
+        and run.get("head_branch") == "main"
+        and run.get("head_sha") == RECOVERY_WORKFLOW_SHA
+        and isinstance(run.get("head_repository"), dict)
+        and run["head_repository"].get("full_name") == repo
+        and run.get("status") == "completed"
+        and run.get("conclusion") == "failure",
+        "The original release run no longer matches.",
+    )
+    artifact = object_value(
+        github(f"repos/{repo}/actions/artifacts/{RECOVERY_ARTIFACT_ID}"),
+        "Invalid original release artifact.",
+    )
+    artifact_run = object_value(artifact.get("workflow_run"), "Invalid artifact run.")
+    require(
+        artifact.get("id") == RECOVERY_ARTIFACT_ID
+        and artifact.get("name") == expected_artifact
+        and artifact.get("digest") == RECOVERY_ARTIFACT_DIGEST
+        and artifact.get("expired") is False
+        and artifact_run.get("id") == RECOVERY_RUN
+        and artifact_run.get("head_sha") == RECOVERY_WORKFLOW_SHA
+        and type(artifact_run.get("repository_id")) is int
+        and artifact_run["repository_id"] > 0
+        and artifact_run.get("repository_id") == artifact_run.get("head_repository_id"),
+        "The original release artifact no longer matches.",
+    )
+    jobs = object_value(
+        github(f"repos/{repo}/actions/runs/{RECOVERY_RUN}/attempts/1/jobs"),
+        "Invalid original release jobs.",
+    ).get("jobs")
+    if type(jobs) is not list:
+        raise ReleaseError("Invalid original release jobs.")
+    job_list = cast("list[Any]", jobs)
+    conclusions: dict[str, str] = {}
+    for value in job_list:
+        job = object_value(value, "Invalid original release job.")
+        name = string_value(job.get("name"), "Invalid original release job name.")
+        conclusion = string_value(job.get("conclusion"), "Invalid original release job conclusion.")
+        require(
+            job.get("status") == "completed" and name not in conclusions, "Invalid release job."
+        )
+        conclusions[name] = conclusion
+    require(
+        len(job_list) == 10
+        and conclusions
+        == {
+            "plan": "success",
+            "build": "success",
+            "reserve": "failure",
+            "verify-python": "skipped",
+            "verify-typescript": "skipped",
+            "verify-dotnet": "skipped",
+            "publish-python": "skipped",
+            "Publish npm ${{ needs.plan.outputs.version }}": "skipped",
+            "publish-dotnet": "skipped",
+            "github-release": "skipped",
+        },
+        "The original release jobs do not match the failed reservation.",
+    )
 
 
 def manifest(directory: Path) -> None:
@@ -967,11 +1083,14 @@ def reserve(repo: str, run: dict[str, Any], receipt: dict[str, Any]) -> None:
         require(chosen == receipt, "Existing synchronized tag conflicts with the artifact.")
         return
     require(
-        receipt["artifact_run"] == int(os.environ["GITHUB_RUN_ID"])
+        (
+            receipt["artifact_run"] == int(os.environ["GITHUB_RUN_ID"])
+            or (run.get("recovery") is True and receipt["artifact_run"] == RECOVERY_RUN)
+        )
         and receipt["artifact"] == os.environ["ARTIFACT_NAME"],
         "Artifact does not match the planned identity.",
     )
-    tag_object_value = github(
+    tag_object_value = github_tag_write(
         f"repos/{repo}/git/tags",
         {
             "tag": TAG_PREFIX + receipt["version"],
@@ -986,7 +1105,7 @@ def reserve(repo: str, run: dict[str, Any], receipt: dict[str, Any]) -> None:
         type(tag_object.get("sha")) is str,
         "Could not reserve release tag.",
     )
-    github(
+    github_tag_write(
         f"repos/{repo}/git/refs",
         {"ref": f"refs/tags/{TAG_PREFIX}{receipt['version']}", "sha": tag_object["sha"]},
     )
@@ -1131,7 +1250,7 @@ def mark_npm_attempt(repo: str, receipt: dict[str, Any]) -> None:
         "Invalid npm attempt identity.",
     )
     tag = object_value(
-        github(
+        github_tag_write(
             f"repos/{repo}/git/tags",
             {
                 "tag": name,
@@ -1143,7 +1262,7 @@ def mark_npm_attempt(repo: str, receipt: dict[str, Any]) -> None:
         "Could not record npm upload attempt.",
     )
     sha = string_value(tag.get("sha"), "Could not record npm upload attempt.")
-    github(f"repos/{repo}/git/refs", {"ref": f"refs/tags/{name}", "sha": sha})
+    github_tag_write(f"repos/{repo}/git/refs", {"ref": f"refs/tags/{name}", "sha": sha})
 
 
 def verify_command(repo: str, receipt: dict[str, Any], command: str) -> None:
@@ -1159,6 +1278,59 @@ def verify_command(repo: str, receipt: dict[str, Any], command: str) -> None:
     output({"published": str(complete).lower()})
 
 
+def plan_command(repo: str, trigger: dict[str, Any]) -> None:
+    recovery_receipt = None
+    if trigger.get("recovery") is True:
+        directory = Path(sys.argv[2])
+        recovery_receipt = read_receipt(directory)
+        verify_recovery(repo, directory, recovery_receipt)
+    chosen = plan(repo, trigger)
+    if chosen is None:
+        require(recovery_receipt is None, "Original release is no longer eligible.")
+        output({"release": "false"})
+        return
+    existing = "ci_runs" in chosen and "packages" in chosen and "artifact_run" in chosen
+    if recovery_receipt is not None:
+        require(
+            chosen["source"] == recovery_receipt["source"]
+            and chosen["version"] == recovery_receipt["version"]
+            and chosen["ci_runs"] == recovery_receipt["ci_runs"]
+            and (not existing or chosen == recovery_receipt),
+            "Original receipt no longer matches the release assignment.",
+        )
+    if existing:
+        artifact_run = chosen["artifact_run"]
+        artifact = chosen["artifact"]
+    elif recovery_receipt is not None:
+        artifact_run = recovery_receipt["artifact_run"]
+        artifact = recovery_receipt["artifact"]
+    else:
+        artifact_run = int(os.environ["GITHUB_RUN_ID"])
+        artifact = artifact_name(
+            trigger["head_sha"], artifact_run, int(os.environ["GITHUB_RUN_ATTEMPT"])
+        )
+    output(
+        {
+            "release": "true",
+            "version": chosen["version"],
+            "source": chosen["source"],
+            "artifact": artifact,
+            "artifact_run": artifact_run,
+            "existing": str(existing).lower(),
+            "recovery": str(recovery_receipt is not None).lower(),
+            "python_ci_run_id": chosen["ci_runs"]["python"]["id"],
+            "python_ci_run_attempt": chosen["ci_runs"]["python"]["attempt"],
+            "typescript_ci_run_id": chosen["ci_runs"]["typescript"]["id"],
+            "typescript_ci_run_attempt": chosen["ci_runs"]["typescript"]["attempt"],
+            "dotnet_ci_run_id": chosen["ci_runs"].get("dotnet", {}).get("id", ""),
+            "dotnet_ci_run_attempt": chosen["ci_runs"].get("dotnet", {}).get("attempt", ""),
+            "python_source_version": chosen.get("source_versions", {}).get("python", ""),
+            "typescript_source_version": chosen.get("source_versions", {}).get("typescript", ""),
+            "dotnet_source_version": chosen.get("source_versions", {}).get("dotnet", ""),
+        }
+    )
+
+
 def main() -> None:
     command = sys.argv[1]
     if command == "manifest":
@@ -1166,43 +1338,14 @@ def main() -> None:
         return
     repo, trigger = trigger_context()
     if command == "plan":
-        chosen = plan(repo, trigger)
-        if chosen is None:
-            output({"release": "false"})
-            return
-        existing = "ci_runs" in chosen and "packages" in chosen and "artifact_run" in chosen
-        if existing:
-            artifact_run = chosen["artifact_run"]
-            artifact = chosen["artifact"]
-        else:
-            artifact_run = int(os.environ["GITHUB_RUN_ID"])
-            artifact = artifact_name(
-                trigger["head_sha"], artifact_run, int(os.environ["GITHUB_RUN_ATTEMPT"])
-            )
-        output(
-            {
-                "release": "true",
-                "version": chosen["version"],
-                "source": chosen["source"],
-                "artifact": artifact,
-                "artifact_run": artifact_run,
-                "existing": str(existing).lower(),
-                "python_ci_run_id": chosen["ci_runs"]["python"]["id"],
-                "python_ci_run_attempt": chosen["ci_runs"]["python"]["attempt"],
-                "typescript_ci_run_id": chosen["ci_runs"]["typescript"]["id"],
-                "typescript_ci_run_attempt": chosen["ci_runs"]["typescript"]["attempt"],
-                "dotnet_ci_run_id": chosen["ci_runs"].get("dotnet", {}).get("id", ""),
-                "dotnet_ci_run_attempt": chosen["ci_runs"].get("dotnet", {}).get("attempt", ""),
-                "python_source_version": chosen.get("source_versions", {}).get("python", ""),
-                "typescript_source_version": chosen.get("source_versions", {}).get(
-                    "typescript", ""
-                ),
-                "dotnet_source_version": chosen.get("source_versions", {}).get("dotnet", ""),
-            }
-        )
+        plan_command(repo, trigger)
         return
     directory = Path(sys.argv[2])
     receipt = read_receipt(directory)
+    if trigger.get("recovery") is True:
+        verify_recovery(repo, directory, receipt)
+        if command in {"reserve", "mark-npm-attempt"}:
+            require(bool(os.environ.get("RELEASE_APP_TOKEN")), "Recovery App token is required.")
     require(
         receipt["source"] == trigger["head_sha"],
         "Artifact is not from the triggering tested source.",
