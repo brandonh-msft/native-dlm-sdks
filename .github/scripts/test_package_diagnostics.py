@@ -22,7 +22,7 @@ CONTEXT = {
     "GH_TOKEN": "private-token",
 }
 SIGNED_TARGET = (
-    "https://github-registry-files.githubusercontent.com/private-path?X-Amz-Signature=private-query"
+    "https://nugetregistryv2prod.blob.core.windows.net/private-path?X-Amz-Signature=private-query"
 )
 
 
@@ -121,7 +121,7 @@ class PackageDiagnosticsTests(unittest.TestCase):
             set(storage.request.call_args.kwargs["headers"]),
             {"User-Agent", "Accept"},
         )
-        self.assertIn("host=github-registry-files.githubusercontent.com", output.getvalue())
+        self.assertIn("host=nugetregistryv2prod.blob.core.windows.net", output.getvalue())
         self.assertNotIn("private", output.getvalue())
         redirect.read1.assert_not_called()
         for connection in (registry, storage):
@@ -133,13 +133,20 @@ class PackageDiagnosticsTests(unittest.TestCase):
             [],
             [SIGNED_TARGET, SIGNED_TARGET],
             [""],
-            ["//github-registry-files.githubusercontent.com/path"],
+            ["//nugetregistryv2prod.blob.core.windows.net/path"],
             [SIGNED_TARGET.replace("https:", "http:")],
-            [SIGNED_TARGET.replace("github-registry-files.githubusercontent.com", "evil.test")],
-            [SIGNED_TARGET.replace(".com/", ".com.evil.test/")],
+            [SIGNED_TARGET.replace("nugetregistryv2prod.blob.core.windows.net", "evil.test")],
+            [SIGNED_TARGET.replace("nugetregistryv2prod", "another-account")],
+            [
+                SIGNED_TARGET.replace(
+                    "nugetregistryv2prod.blob.core.windows.net",
+                    "github-registry-files.githubusercontent.com",
+                )
+            ],
+            [SIGNED_TARGET.replace(".net/", ".net.evil.test/")],
             [SIGNED_TARGET.replace("https://", "https://sub.")],
-            [SIGNED_TARGET.replace(".com/", ".com.:443/")],
-            [SIGNED_TARGET.replace(".com/", ".com:443/")],
+            [SIGNED_TARGET.replace(".net/", ".net.:443/")],
+            [SIGNED_TARGET.replace(".net/", ".net:443/")],
             [SIGNED_TARGET.replace("https://", "https://user:password@")],
             [SIGNED_TARGET + "#fragment"],
             [SIGNED_TARGET + "#"],

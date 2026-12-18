@@ -28,7 +28,7 @@ REQUESTS = {
         32_000_000,
     ),
 }
-NUGET_STORAGE_HOST = "github-registry-files.githubusercontent.com"
+NUGET_STORAGE_HOST = "nugetregistryv2prod.blob.core.windows.net"
 REQUEST_SECONDS = 30
 DOWNLOAD_SECONDS = 60
 

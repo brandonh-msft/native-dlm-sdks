@@ -80,7 +80,7 @@ The NuGet check reports the service-index HTTP status and downloads
 `NativeDlm` 0.1.7 from the fixed HTTPS GitHub Packages owner endpoint.
 It compares the archive's SHA-256 with the retained receipt. The diagnostic
 allows one HTTP 302 from that endpoint to the exact HTTPS host
-`github-registry-files.githubusercontent.com`. It sends no GitHub token,
+`nugetregistryv2prod.blob.core.windows.net`. It sends no GitHub token,
 cookies, or referrer to storage, and never follows a second redirect.
 It rejects user information, explicit ports, fragments, ambiguous Location
 headers, and other hosts, including subdomains and suffix lookalikes.
@@ -93,12 +93,22 @@ five-minute timeout.
 
 [NuGet's API overview](https://learn.microsoft.com/nuget/api/overview#http-status-codes)
 allows GET requests to return 301 or 302 with a `Location` header.
-[GitHub's runner network reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#communication-requirements-for-github-hosted-runners)
-lists `github-registry-files.githubusercontent.com` as a GitHub-owned download
-endpoint. This diagnostic handles only the observed 302 status and this one
-host, not every redirect allowed by NuGet. If the live target differs, stop
-and establish trust before changing the allowlist. This change does not alter
-the production release verifier or authorize release recovery.
+[GitHub's official meta API](https://docs.github.com/en/rest/meta/meta#get-github-meta-information)
+lists GitHub's domain names. On 2026-12-18, the hostname-only diagnostic
+observed `nugetregistryv2prod.blob.core.windows.net`, and live
+`GET https://api.github.com/meta` explicitly listed that exact host under
+`domains.packages`. Check the current official list with:
+
+```shell
+gh api meta --jq '.domains.packages'
+```
+
+The allowlist pins that observed host, not every Azure Blob account or every
+domain in the API response. This diagnostic handles only the observed 302
+status and this one host, not every redirect allowed by NuGet.
+If the live target differs, stop and establish trust before changing the
+allowlist. This change does not alter the production release verifier or
+authorize release recovery.
 
 The npm check reads package-root metadata, validates the package name and
 version, and compares SHA-512 integrity with the receipt. This confirms
