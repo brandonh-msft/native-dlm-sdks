@@ -8,6 +8,8 @@
     "release_changes.py",
     "synchronized_release.py",
     "package_diagnostics.py",
+    "nuget_release.py",
+    "test_nuget_release.py",
     "test_package_diagnostics.py",
     "test_python_*.py",
     "typescript_changes.py"
