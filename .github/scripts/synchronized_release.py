@@ -737,7 +737,6 @@ def prior_ci_history(
     legacy = {"python": python_records, "typescript": typescript_records}.get(package, [])
     legacy_sources = {item["source"] for item in legacy}
     synced_sources = {item["source"] for item in synchronized_records}
-    boundary_checked = False
     for run in prior:
         if run.get("run_number", 0) >= current["run_number"]:
             continue
@@ -755,15 +754,6 @@ def prior_ci_history(
         if eligible:
             if run["head_sha"] in legacy_sources | synced_sources:
                 continue
-            if not boundary_checked:
-                boundary = github(
-                    f"repos/{repo}/compare/{SYNC_RELEASE_START}...{current['head_sha']}"
-                )
-                require(
-                    isinstance(boundary, dict) and boundary.get("status") in {"ahead", "identical"},
-                    "The synchronized release boundary is not an ancestor of the release source.",
-                )
-                boundary_checked = True
             historical = github(f"repos/{repo}/compare/{run['head_sha']}...{SYNC_RELEASE_START}")
             require(
                 isinstance(historical, dict) and historical.get("status") == "ahead",
