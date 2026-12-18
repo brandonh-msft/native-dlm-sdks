@@ -67,6 +67,10 @@ archives. The npm receipt also records SHA-512 integrity. Pre-tag reruns use
 attempt-specific artifact names; tagged reruns reuse the original artifact
 bytes and version without rebuilding.
 
+.NET 10 packaging uses the `PackageOutputPath` MSBuild property rather than
+`--output`: the SDK fails when `--output` ends in a directory named `dotnet`.
+The .NET CI package check uses the same destination as the release build.
+
 All three read-only preflight jobs must pass before any publisher runs.
 NuGet verification discovers the package-download endpoint from the service
 index and permits only HTTPS on the approved owner feed, without redirects.

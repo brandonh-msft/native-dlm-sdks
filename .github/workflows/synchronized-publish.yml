@@ -132,7 +132,7 @@ jobs:
             cd dotnet
             dotnet build NativeDlm.slnx --configuration Release
             dotnet test NativeDlm.slnx --configuration Release --no-build -p:CollectCoverage=true -p:CoverletOutputFormat=cobertura -p:Threshold=80 -p:ThresholdType=line
-            dotnet pack src/NativeDlm/NativeDlm.csproj --configuration Release --no-build --output "$GITHUB_WORKSPACE/dist/dotnet"
+            dotnet pack src/NativeDlm/NativeDlm.csproj --configuration Release --no-build -p:PackageOutputPath="$GITHUB_WORKSPACE/dist/dotnet"
           )
           python3 ../tools/.github/scripts/dotnet_release_plan.py dotnet/src/NativeDlm/NativeDlm.csproj "$GITHUB_WORKSPACE/dist/dotnet/NativeDlm.$RELEASE_VERSION.nupkg"
       - name: Record every package hash in one receipt

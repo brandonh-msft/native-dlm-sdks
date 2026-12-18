@@ -66,9 +66,9 @@ jobs:
           retention-days: 14
       - name: Pack
         working-directory: dotnet
-        run: dotnet pack src/NativeDlm/NativeDlm.csproj --configuration Release --no-build --output dist
+        run: dotnet pack src/NativeDlm/NativeDlm.csproj --configuration Release --no-build -p:PackageOutputPath="$GITHUB_WORKSPACE/dist/dotnet"
       - name: Verify the NuGet archive
-        run: python3 .github/scripts/dotnet_release_plan.py dotnet/src/NativeDlm/NativeDlm.csproj dotnet/dist/*.nupkg
+        run: python3 .github/scripts/dotnet_release_plan.py dotnet/src/NativeDlm/NativeDlm.csproj "$GITHUB_WORKSPACE"/dist/dotnet/*.nupkg
       - name: Test offline version planning
         run: python3 -m unittest discover -s .github/scripts -p test_dotnet_release_plan.py
 

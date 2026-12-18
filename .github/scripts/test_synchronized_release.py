@@ -900,26 +900,20 @@ class SynchronizedReleaseTests(unittest.TestCase):
         with (
             patch.object(release.python_release, "pages", return_value=[prior]),
             patch.object(release, "ci_eligibility", return_value=True),
-            patch.object(release, "github", side_effect=[{"status": "ahead"}, {"status": "ahead"}]),
+            patch.object(release, "github", return_value={"status": "ahead"}),
         ):
             release.prior_ci_history("owner/repo", "typescript", current, [], [], [])
-        for boundary, historical in [
-            ("ahead", "identical"),
-            ("ahead", "behind"),
-            ("diverged", "ahead"),
-        ]:
+        for historical in ("identical", "behind", "diverged"):
             with (
-                self.subTest(boundary=boundary, historical=historical),
+                self.subTest(historical=historical),
                 patch.object(release.python_release, "pages", return_value=[prior]),
                 patch.object(release, "ci_eligibility", return_value=True),
-                patch.object(
-                    release, "github", side_effect=[{"status": boundary}, {"status": historical}]
-                ),
+                patch.object(release, "github", return_value={"status": historical}),
                 self.assertRaises(release.ReleaseError),
             ):
                 release.prior_ci_history("owner/repo", "typescript", current, [], [], [])
 
-    def test_bootstrap_boundary_comparison_is_cached_per_history_scan(self) -> None:
+    def test_prior_ci_history_compares_each_unreleased_source_to_boundary(self) -> None:
         prior = {
             "id": 100,
             "run_number": 1,
@@ -946,8 +940,11 @@ class SynchronizedReleaseTests(unittest.TestCase):
                 [],
                 [],
             )
-        boundary = f"repos/owner/repo/compare/{release.SYNC_RELEASE_START}...{SOURCE}"
-        self.assertEqual(sum(call.args[0] == boundary for call in github.call_args_list), 1)
+        history_comparison = f"repos/owner/repo/compare/{OTHER}...{release.SYNC_RELEASE_START}"
+        self.assertEqual(
+            [call.args[0] for call in github.call_args_list],
+            [history_comparison, history_comparison],
+        )
 
     def test_new_release_before_boundary_is_rejected_even_without_prior_ci(self) -> None:
         runs = tuple(
@@ -983,7 +980,7 @@ class SynchronizedReleaseTests(unittest.TestCase):
             patch.object(release, "records", return_value=[]),
             patch.object(release, "paired_ci_runs", return_value=runs),
             patch.object(release, "ci_state", return_value=(True, True)),
-            patch.object(release, "github", return_value={"status": "identical"}),
+            patch.object(release, "github", return_value={"status": "identical"}) as github,
             patch.object(release.python_release, "records", return_value=[]),
             patch.object(release.typescript_release, "records", return_value=[]),
             patch.object(release, "verify_history"),
@@ -997,6 +994,11 @@ class SynchronizedReleaseTests(unittest.TestCase):
         self.assertIsNotNone(chosen)
         self.assertEqual(chosen["source"], source)
         self.assertEqual([call.args[1] for call in history.call_args_list], list(release.PACKAGES))
+        boundary = f"repos/owner/repo/compare/{release.SYNC_RELEASE_START}...{source}"
+        self.assertEqual(
+            sum(call.args[0] == boundary for call in github.call_args_list),
+            1,
+        )
 
     def test_python_only_change_assigns_the_same_version_to_both_packages(self) -> None:
         chosen = release.plan_packages(eligibility(python=True), SOURCE, [], [], [])
