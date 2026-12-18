@@ -417,6 +417,17 @@ def trigger_context() -> tuple[str, dict[str, Any]]:
     repo = os.environ["GITHUB_REPOSITORY"]
     require(bool(re.fullmatch(r"[\w.-]+/[\w.-]+", repo)), "Invalid repository identity.")
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+        require(os.environ["GITHUB_REF"] == "refs/heads/main", "Manual releases require main.")
+        inputs = event.get("inputs")
+        require(type(inputs) is dict, "Invalid manual release inputs.")
+        source = inputs.get("source_sha")
+        require(
+            type(source) is str and bool(re.fullmatch(r"[a-f0-9]{40}", source)),
+            "Manual releases require a full lowercase source SHA.",
+        )
+        return repo, {"head_sha": source}
+    require(os.environ["GITHUB_EVENT_NAME"] == "workflow_run", "Invalid release trigger.")
     run = event.get("workflow_run")
     require(type(run) is dict, "Invalid release trigger.")
     require(

@@ -1,6 +1,12 @@
 name: Synchronized SDK release
 
 on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full SHA of the tested main-branch source to release
+        required: true
+        type: string
   workflow_run:
     workflows: [Python CI, TypeScript CI, .NET CI]
     types: [completed]
@@ -22,10 +28,12 @@ jobs:
       vars.SYNC_NUGET_PUBLISH_ENABLED == 'true' &&
       vars.PYPI_PUBLISH_ENABLED != 'true' &&
       vars.NPM_PUBLISH_ENABLED != 'true' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main' &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
