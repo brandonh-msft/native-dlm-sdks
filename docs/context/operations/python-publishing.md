@@ -171,11 +171,35 @@ GitHub retains up to 100 pending runs; overflow runs must be rerun. Queue
 order is not source order. Before a new version is assigned, the helper
 requires earlier main push CI to finish and earlier successful release-eligible
 pushes to have complete releases. Successful no-op CI does not need a release.
-A release-eligible CI run strictly before commit `9968cfbe355f30443eab003f6b892a5919123940`
-is bootstrap history: that commit first added CI for all three SDKs.
-Runs at or after it still require a matching release record. Existing release
-receipts and registry files remain subject to verification.
+A release-eligible CI run strictly before commit `624f2378f439a6bd431203801fde538227aa28fa`
+is bootstrap history. That commit includes the Node 22 support change; it is
+the earliest source for a new synchronized release. A new release cannot use
+an older or unrelated commit, even if its CI passed. Runs at or after this
+boundary still require a matching release record before a later source can
+release. Existing release receipts and registry files remain subject to
+verification; recovery of an existing older receipt still uses its original
+source and artifacts.
+
+After merging a change to this release planner and confirming all registry
+prerequisites, enable all three release flags and rerun a successful SDK CI run
+for `624f2378f439a6bd431203801fde538227aa28fa`. The current default-branch
+workflow will release that tested source first. Once all three uploads and
+the release record are verified, process any later eligible sources in order.
 A newer source cannot release behind the last tag.
+GitHub permits workflow reruns only within 30 days of the initial run. If that
+bootstrap CI run expires before a successful release, stop publishing: the
+release workflow has no manual dispatch, and the old run cannot be rerun. Do
+not bypass the source-history guard or release an untested source. Obtain
+repository-owner approval for a new bootstrap boundary at a later `main`
+commit that includes the required support change and has successful required
+SDK CI runs that remain rerunnable within GitHub's window. Review all earlier
+eligible CI and release records, then update `SYNC_RELEASE_START` and this
+procedure together before enabling publishing; the new boundary deliberately
+treats earlier successful CI as bootstrap history. Rerun a successful SDK CI
+run for that exact source to trigger the release workflow using the approved
+boundary. If a safe later boundary cannot be established, reconcile the earlier
+eligible sources with their original verified receipts and artifacts before
+proceeding.
 If CI finishes out of order, the newer release **fails safely**: rerun it after
 the earlier release finishes. Failed earlier CI does not publish; if that
 old CI later succeeds after a newer version was published, it cannot become
@@ -298,6 +322,7 @@ the expected wheel/sdist; any other unexpected artifact file stops the release.
 
 - [GitHub workflow_run security and event rules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run)
 - [GitHub concurrency and queue limits](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+- [GitHub rerun workflow limit](https://docs.github.com/en/actions/managing-workflow-runs/re-running-a-workflow)
 - [GitHub Releases REST API](https://docs.github.com/en/rest/releases/releases#create-a-release)
 - [PyPI pending publishers and name availability](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
 - [PyPI OIDC publishing](https://docs.pypi.org/trusted-publishers/using-a-publisher/)
