@@ -28,8 +28,8 @@ NPM_TARBALL_PREFIX = NPM_PACKAGE.removeprefix("@").replace("/", "-")
 TAG_PREFIX = "synchronized-v"
 NPM_ATTEMPT_PREFIX = "synchronized-npm-attempt-v"
 BASE_VERSION = (0, 1, 0)
-# First main commit with CI for all three supported SDKs.
-THREE_SDK_CI_START = "9968cfbe355f30443eab003f6b892a5919123940"
+# First eligible synchronized release source, after the Node 22 support change.
+SYNC_RELEASE_START = "624f2378f439a6bd431203801fde538227aa28fa"
 LEGACY_PACKAGES = ("python", "typescript")
 PACKAGES = (*LEGACY_PACKAGES, "dotnet")
 WORKFLOWS = {
@@ -757,14 +757,14 @@ def prior_ci_history(
                 continue
             if not boundary_checked:
                 boundary = github(
-                    f"repos/{repo}/compare/{THREE_SDK_CI_START}...{current['head_sha']}"
+                    f"repos/{repo}/compare/{SYNC_RELEASE_START}...{current['head_sha']}"
                 )
                 require(
                     isinstance(boundary, dict) and boundary.get("status") in {"ahead", "identical"},
-                    "The three-SDK CI boundary is not an ancestor of the release source.",
+                    "The synchronized release boundary is not an ancestor of the release source.",
                 )
                 boundary_checked = True
-            historical = github(f"repos/{repo}/compare/{run['head_sha']}...{THREE_SDK_CI_START}")
+            historical = github(f"repos/{repo}/compare/{run['head_sha']}...{SYNC_RELEASE_START}")
             require(
                 isinstance(historical, dict) and historical.get("status") == "ahead",
                 f"Earlier successful {package} CI has no verified release; reconcile it first.",
@@ -820,6 +820,11 @@ def plan(repo: str, trigger: dict[str, Any]) -> dict[str, Any] | None:
     )
     if current is not None:
         return current
+    boundary = github(f"repos/{repo}/compare/{SYNC_RELEASE_START}...{source}")
+    require(
+        isinstance(boundary, dict) and boundary.get("status") in {"ahead", "identical"},
+        "The synchronized release boundary is not an ancestor of the release source.",
+    )
     for package, run in zip(packages, runs, strict=True):
         prior_ci_history(
             repo,

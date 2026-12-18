@@ -171,10 +171,20 @@ GitHub retains up to 100 pending runs; overflow runs must be rerun. Queue
 order is not source order. Before a new version is assigned, the helper
 requires earlier main push CI to finish and earlier successful release-eligible
 pushes to have complete releases. Successful no-op CI does not need a release.
-A release-eligible CI run strictly before commit `9968cfbe355f30443eab003f6b892a5919123940`
-is bootstrap history: that commit first added CI for all three SDKs.
-Runs at or after it still require a matching release record. Existing release
-receipts and registry files remain subject to verification.
+A release-eligible CI run strictly before commit `624f2378f439a6bd431203801fde538227aa28fa`
+is bootstrap history. That commit includes the Node 22 support change; it is
+the earliest source for a new synchronized release. A new release cannot use
+an older or unrelated commit, even if its CI passed. Runs at or after this
+boundary still require a matching release record before a later source can
+release. Existing release receipts and registry files remain subject to
+verification; recovery of an existing older receipt still uses its original
+source and artifacts.
+
+After merging a change to this release planner and confirming all registry
+prerequisites, enable all three release flags and rerun a successful SDK CI run
+for `624f2378f439a6bd431203801fde538227aa28fa`. The current default-branch
+workflow will release that tested source first. Once all three uploads and
+the release record are verified, process any later eligible sources in order.
 A newer source cannot release behind the last tag.
 If CI finishes out of order, the newer release **fails safely**: rerun it after
 the earlier release finishes. Failed earlier CI does not publish; if that
