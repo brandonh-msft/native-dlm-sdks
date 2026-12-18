@@ -41,6 +41,13 @@ TYPESCRIPT_RELEASE_WORKFLOWS = {
     ".github/workflows/typescript-publish.yml",
 }
 
+DIAGNOSTIC_INPUTS = {
+    ".github/scripts/package_diagnostics.py",
+    ".github/scripts/test_package_diagnostics.py",
+    ".github/workflows/npm-diagnostics.yml",
+    ".github/workflows/nuget-diagnostics.yml",
+}
+
 
 def python_release_eligible(paths: Iterable[str]) -> bool:
     return any(
@@ -72,7 +79,7 @@ def needs_sdk_checks(paths: Iterable[str]) -> bool:
         python_release_eligible(values)
         or typescript_release_eligible(values)
         or dotnet_release_eligible(values)
-        or any(path in SYNCHRONIZATION_INPUTS for path in values)
+        or any(path in SYNCHRONIZATION_INPUTS | DIAGNOSTIC_INPUTS for path in values)
     )
 
 

@@ -5,7 +5,7 @@
 > Python continues to use PyPI.
 
 The TypeScript package is `@brandonh-msft/native-dlm` in GitHub Packages.
-It is not published yet. Every new release publishes Python, TypeScript, and
+Every new release publishes Python, TypeScript, and
 .NET at the same version; never publish one package independently.
 TypeScript CI also runs for merge queue entries and compares the merge group's
 base and head commits to select checks.
@@ -44,6 +44,10 @@ configuration, not in the project or Git. GitHub Actions can use `GITHUB_TOKEN`
 when the repository has access to the package.
 
 ## Releases and retries
+
+For read-only checks of the partial 0.1.7 release, use the
+[diagnostic workflows](dotnet-publishing.md#read-only-017-diagnostics).
+They leave publishing disabled and do not retry an upload.
 
 When source versions do not change, release builds increment the latest
 recorded patch. A version bump in any SDK requests that exact version for
