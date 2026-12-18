@@ -57,10 +57,11 @@ validation.
 
 Supply an Azure token credential instead of `apiKey`. Install
 `@azure/identity` 4.14.1 or later in your application, use Node 22 or later,
-and use an HTTPS Foundry endpoint. API-key-only use supports Node 20 or later
-without Azure. The SDK obtains a current token for each call through Azure's
-caching provider, using the `https://cognitiveservices.azure.com/.default`
-scope. It does not close the credential or retry decisions.
+and use an HTTPS Foundry endpoint. API-key use also requires Node 22 or later
+and does not require Azure. The SDK gets a current token for each call through
+Azure's caching provider, using the
+`https://cognitiveservices.azure.com/.default` scope. It does not close the
+credential or retry decisions.
 
 ```shell
 pnpm add @azure/identity

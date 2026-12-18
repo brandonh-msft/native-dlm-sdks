@@ -1,4 +1,4 @@
-# Native DLM SDKs
+# Native Decision Language Model (DLM) SDKs
 
 Idiomatic inline decisions backed by the [System One API](https://docs.typesafe.ai/api/system-one).
 This repository houses language SDKs.
@@ -52,7 +52,7 @@ pnpm --dir typescript coverage
 pnpm --dir typescript build
 ```
 
-CI checks Node 20, 22, 24, and 26. Foundry needs Node 22 or later.
+CI checks Node 22, 24, and 26.
 For .NET, run from `dotnet` so `global.json` selects only the .NET 10 SDK:
 
 ```powershell

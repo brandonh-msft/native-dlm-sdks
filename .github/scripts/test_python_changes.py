@@ -6,6 +6,20 @@ import pytest
 import python_changes as changes
 
 
+def test_sdk_workflows_prioritize_pull_request_range_over_push_range() -> None:
+    workflows = Path(__file__).parent.parent / "workflows"
+    for workflow_name in ("python-ci.yml", "typescript-ci.yml", "dotnet-ci.yml"):
+        workflow = (workflows / workflow_name).read_text(encoding="utf-8")
+        assert (
+            "BASE_SHA: ${{ github.event.pull_request.base.sha || "
+            "github.event.merge_group.base_sha || github.event.before }}"
+        ) in workflow
+        assert (
+            "HEAD_SHA: ${{ github.event.pull_request.head.sha || "
+            "github.event.merge_group.head_sha || github.event.after }}"
+        ) in workflow
+
+
 @pytest.mark.parametrize(
     "path",
     [

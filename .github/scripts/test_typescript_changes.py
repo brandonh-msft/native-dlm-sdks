@@ -19,6 +19,20 @@ class TypeScriptChangesTests(unittest.TestCase):
         self.assertIn("github.event.merge_group.base_sha", workflow)
         self.assertIn("github.event.merge_group.head_sha", workflow)
 
+    def test_coverage_runs_for_every_supported_node_version(self) -> None:
+        workflow = (Path(__file__).parent.parent / "workflows" / "typescript-ci.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            "      - run: pnpm --dir typescript coverage\n"
+            "      - run: pnpm --dir typescript build\n",
+            workflow,
+        )
+        self.assertRegex(
+            workflow,
+            r"(?m)^      - uses: actions/upload-artifact@[^\n]+\n        with:\n",
+        )
+
     def test_typescript_distribution_changes_are_release_eligible(self) -> None:
         self.assertTrue(changes.affects_typescript(["typescript/src/client.ts"]))
         self.assertTrue(changes.needs_checks(["typescript/src/client.ts"]))

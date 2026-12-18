@@ -44,9 +44,9 @@ errors. Keep dependencies direct and changes proportionate.
 TypeScript uses pnpm. Run `pnpm --dir typescript install --frozen-lockfile`,
 `pnpm --dir typescript typecheck`, `pnpm --dir typescript coverage`, and
 `pnpm --dir typescript build`. Run `pnpm --dir typescript lint` and
-`pnpm --dir typescript format` for lint and formatting checks. API-key use supports Node 20+; Foundry use
-requires Node 22+ and the optional `@azure/identity` peer. Do not publish
-packages without authorization.
+`pnpm --dir typescript format` for lint and formatting checks. The TypeScript SDK
+supports Node 22+; Foundry also requires the optional `@azure/identity` peer.
+Do not publish packages without authorization.
 
 .NET targets only .NET 10. Run from `dotnet` so `global.json` selects the SDK:
 

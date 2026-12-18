@@ -26,8 +26,8 @@ jobs:
       - id: changes
         name: Detect TypeScript build inputs
         env:
-          BASE_SHA: ${{ github.event.before || github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-          HEAD_SHA: ${{ github.event.after || github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.event.after }}
         shell: bash
         run: |
           set -euo pipefail
@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ["20", "22", "24", "26"]
+        node: ["22", "24", "26"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,12 +66,8 @@ jobs:
       - run: pnpm --dir typescript format
       - run: pnpm --dir typescript typecheck
       - run: pnpm --dir typescript coverage
-        if: matrix.node != '20'
-      - run: pnpm --dir typescript test
-        if: matrix.node == '20'
       - run: pnpm --dir typescript build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: matrix.node != '20'
         with:
           name: typescript-coverage-${{ matrix.node }}
           path: typescript/coverage
