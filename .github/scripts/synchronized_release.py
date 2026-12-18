@@ -398,7 +398,10 @@ def github_package_request(path: str) -> dict[str, Any] | None:
         response = connection.getresponse()
         if response.status == 404:
             return None
-        require(200 <= response.status < 300, "GitHub Packages metadata request failed.")
+        require(
+            200 <= response.status < 300,
+            f"GitHub Packages metadata request failed with HTTP status {response.status}.",
+        )
         body = response.read(8_000_001)
         require(len(body) <= 8_000_000, "GitHub Packages metadata exceeds the safe inventory size.")
         value = json.loads(body)
@@ -408,11 +411,8 @@ def github_package_request(path: str) -> dict[str, Any] | None:
         connection.close()
 
 
-def github_package_metadata(version: str | None = None) -> dict[str, Any] | None:
-    path = "/@brandonh-msft%2fnative-dlm"
-    if version is not None:
-        path += f"/{version}"
-    return github_package_request(path)
+def github_package_metadata() -> dict[str, Any] | None:
+    return github_package_request("/@brandonh-msft%2fnative-dlm")
 
 
 def output(values: dict[str, Any]) -> None:
@@ -641,19 +641,36 @@ def package_record(receipt: dict[str, Any], package: str) -> dict[str, Any]:
     }
 
 
-def synchronized_typescript_remote(receipt: dict[str, Any]) -> bool:
-    metadata = github_package_metadata(receipt["version"])
-    if metadata is None:
-        return False
-    expected = package_record(receipt, "typescript")
+def github_package_version(
+    metadata: dict[str, Any], receipt: dict[str, Any]
+) -> dict[str, Any] | None:
+    versions_value = metadata.get("versions")
     require(
-        metadata.get("name") == NPM_PACKAGE
-        and metadata.get("version") == expected["version"]
-        and isinstance(metadata.get("dist"), dict)
-        and metadata["dist"].get("integrity") == expected["integrity"],
+        metadata.get("name") == NPM_PACKAGE and type(versions_value) is dict,
+        "Invalid GitHub Packages metadata.",
+    )
+    versions = cast("dict[str, Any]", versions_value)
+    if receipt["version"] not in versions:
+        return None
+    selected = object_value(
+        versions[receipt["version"]], "Invalid GitHub Packages version metadata."
+    )
+    expected = package_record(receipt, "typescript")
+    dist = object_value(selected.get("dist"), "Invalid GitHub Packages version metadata.")
+    require(
+        selected.get("name") == NPM_PACKAGE
+        and selected.get("version") == expected["version"]
+        and dist.get("integrity") == expected["integrity"],
         "GitHub Packages contains a conflicting synchronized release.",
     )
-    return True
+    return selected
+
+
+def synchronized_typescript_remote(receipt: dict[str, Any]) -> bool:
+    metadata = github_package_metadata()
+    if metadata is None:
+        return False
+    return github_package_version(metadata, receipt) is not None
 
 
 def registry_inventory(
@@ -714,12 +731,19 @@ def registry_inventory(
     allowed_github_packages = {item["version"] for item in synchronized_records}
     package_metadata = github_package_metadata()
     if package_metadata is not None:
-        versions_value = package_metadata.get("versions")
         require(
-            type(versions_value) is dict
-            and set(cast("dict[str, Any]", versions_value)) <= allowed_github_packages,
+            package_metadata.get("name") == NPM_PACKAGE,
+            "Invalid GitHub Packages metadata.",
+        )
+        versions_value = package_metadata.get("versions")
+        require(type(versions_value) is dict, "Invalid GitHub Packages metadata.")
+        versions = cast("dict[str, Any]", versions_value)
+        require(
+            set(versions) <= allowed_github_packages,
             "GitHub Packages contains an unrecorded release; reconcile package ownership.",
         )
+        for receipt in synchronized_records:
+            github_package_version(package_metadata, receipt)
     if include_dotnet:
         allowed_nuget = {
             item["version"] for item in synchronized_records if "dotnet" in item["packages"]
