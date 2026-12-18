@@ -84,8 +84,10 @@ allows one HTTP 302 from that endpoint to the exact HTTPS host
 cookies, or referrer to storage, and never follows a second redirect.
 It rejects user information, explicit ports, fragments, ambiguous Location
 headers, and other hosts, including subdomains and suffix lookalikes.
-The host name is logged only after validation; signed paths and queries are
-never logged. Downloads are limited to 32 MB, 30 seconds per socket operation,
+A hostname-only probe reports a syntactically valid ASCII DNS host even when
+the allowlist rejects it. It never logs user information, ports, signed paths,
+or queries, and never requests an unapproved target.
+Downloads are limited to 32 MB, 30 seconds per socket operation,
 and a checked 60-second deadline across both requests. The job also has a
 five-minute timeout.
 

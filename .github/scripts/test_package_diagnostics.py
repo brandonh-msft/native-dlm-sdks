@@ -199,6 +199,31 @@ class PackageDiagnosticsTests(unittest.TestCase):
         storage.getresponse.return_value.getheaders.assert_not_called()
         storage.getresponse.return_value.read1.assert_not_called()
 
+    def test_rejected_redirect_probe_logs_only_a_valid_dns_hostname(self) -> None:
+        output = io.StringIO()
+        with (
+            redirect_stdout(output),
+            self.assertRaises(diagnostics.DiagnosticError),
+        ):
+            diagnostics.redirect_target(
+                ["https://private-token@untrusted.example.invalid:443/private-path?private-query"]
+            )
+        self.assertEqual(
+            output.getvalue(),
+            "operation=nuget-redirect status=observed host=untrusted.example.invalid\n",
+        )
+        for location in (
+            "https://[::1]/private-path?private-query",
+            "https://" + "a" * 64 + ".example.invalid/private-query",
+        ):
+            output = io.StringIO()
+            with (
+                redirect_stdout(output),
+                self.assertRaises(diagnostics.DiagnosticError),
+            ):
+                diagnostics.redirect_target([location])
+            self.assertEqual(output.getvalue(), "")
+
     def test_redirect_chain_deadline_is_not_reset_for_storage(self) -> None:
         now = [0.0]
         registry, storage = MagicMock(), MagicMock()

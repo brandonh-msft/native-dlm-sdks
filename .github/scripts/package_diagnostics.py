@@ -7,6 +7,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -52,6 +53,13 @@ def redirect_target(locations: list[str]) -> str:
         target = urlsplit(location)
     except ValueError:
         raise DiagnosticError("NuGet download returned an invalid redirect target.") from None
+    hostname = target.hostname or ""
+    if len(hostname) <= 253 and re.fullmatch(
+        r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+        r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+",
+        hostname,
+    ):
+        print(f"operation=nuget-redirect status=observed host={hostname}", flush=True)
     if (
         target.scheme != "https"
         or target.netloc != NUGET_STORAGE_HOST
