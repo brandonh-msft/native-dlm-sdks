@@ -1487,24 +1487,104 @@ class SynchronizedReleaseTests(unittest.TestCase):
             patch.object(release.http.client, "HTTPSConnection", FakeConnection),
         ):
             self.assertEqual(release.github_package_metadata(), {"versions": {}})
-            self.assertEqual(release.github_package_metadata("0.1.1"), {"versions": {}})
         self.assertEqual(calls[0][0:2], ("GET", "/@brandonh-msft%2fnative-dlm"))
-        self.assertEqual(calls[1][0:2], ("GET", "/@brandonh-msft%2fnative-dlm/0.1.1"))
         self.assertEqual(
             [call[2]["Authorization"] for call in calls],
-            ["Bearer masked-test-token", "Bearer masked-test-token"],
+            ["Bearer masked-test-token"],
         )
+
+    def test_scoped_github_packages_registry_failure_reports_only_status(self) -> None:
+        class FakeResponse:
+            status = 405
+
+            def read(self, _limit: int) -> bytes:
+                raise AssertionError("Error response body must not be read.")
+
+        class FakeConnection:
+            def __init__(self, host: str, timeout: int) -> None:
+                self.host = host
+                self.timeout = timeout
+
+            def request(self, method: str, path: str, headers: dict[str, str]) -> None:
+                if method != "GET" or path != "/@brandonh-msft%2fnative-dlm" or not headers:
+                    raise AssertionError("Unexpected metadata request.")
+
+            def getresponse(self) -> FakeResponse:
+                return FakeResponse()
+
+            def close(self) -> None:
+                return None
+
+        with (
+            patch.dict("os.environ", {"GH_TOKEN": "masked-test-token"}),
+            patch.object(release.http.client, "HTTPSConnection", FakeConnection),
+            self.assertRaisesRegex(release.ReleaseError, r"HTTP status 405\.$"),
+        ):
+            release.github_package_metadata()
 
     def test_synchronized_npm_verification_uses_scoped_github_package_metadata(self) -> None:
         receipt = synced_receipt()
         metadata = {
             "name": "@brandonh-msft/native-dlm",
-            "version": receipt["version"],
-            "dist": {"integrity": receipt["packages"]["typescript"]["integrity"]},
+            "versions": {
+                receipt["version"]: {
+                    "name": "@brandonh-msft/native-dlm",
+                    "version": receipt["version"],
+                    "dist": {"integrity": receipt["packages"]["typescript"]["integrity"]},
+                }
+            },
         }
         with patch.object(release, "github_package_metadata", return_value=metadata) as request:
             self.assertTrue(release.synchronized_typescript_remote(receipt))
-        request.assert_called_once_with("0.1.1")
+        request.assert_called_once_with()
+
+    def test_synchronized_npm_verification_rejects_conflicting_version_metadata(self) -> None:
+        receipt = synced_receipt()
+        metadata = {
+            "name": "@brandonh-msft/native-dlm",
+            "versions": {
+                receipt["version"]: {
+                    "name": "other-package",
+                    "version": receipt["version"],
+                    "dist": {"integrity": receipt["packages"]["typescript"]["integrity"]},
+                }
+            },
+        }
+        with (
+            patch.object(release, "github_package_metadata", return_value=metadata),
+            self.assertRaisesRegex(release.ReleaseError, "conflicting synchronized release"),
+        ):
+            release.synchronized_typescript_remote(receipt)
+
+    def test_synchronized_npm_verification_rejects_conflicting_receipt_integrity(self) -> None:
+        receipt = synced_receipt()
+        metadata = {
+            "name": "@brandonh-msft/native-dlm",
+            "versions": {
+                receipt["version"]: {
+                    "name": "@brandonh-msft/native-dlm",
+                    "version": receipt["version"],
+                    "dist": {"integrity": "wrong"},
+                }
+            },
+        }
+        with (
+            patch.object(release, "github_package_metadata", return_value=metadata),
+            self.assertRaisesRegex(release.ReleaseError, "conflicting synchronized release"),
+        ):
+            release.synchronized_typescript_remote(receipt)
+
+    def test_synchronized_npm_verification_rejects_null_selected_version(self) -> None:
+        receipt = synced_receipt()
+        metadata = {
+            "name": "@brandonh-msft/native-dlm",
+            "versions": {receipt["version"]: None},
+        }
+        with (
+            patch.object(release, "github_package_metadata", return_value=metadata),
+            self.assertRaisesRegex(release.ReleaseError, "Invalid GitHub Packages version"),
+        ):
+            release.synchronized_typescript_remote(receipt)
 
     def test_inventory_keeps_legacy_npmjs_and_new_github_package_versions_separate(self) -> None:
         receipt = synced_receipt()
@@ -1516,7 +1596,18 @@ class SynchronizedReleaseTests(unittest.TestCase):
                 return_value={"versions": {"0.1.1": {}}},
             ) as legacy_request,
             patch.object(
-                release, "github_package_metadata", return_value={"versions": {"0.1.2": {}}}
+                release,
+                "github_package_metadata",
+                return_value={
+                    "name": "@brandonh-msft/native-dlm",
+                    "versions": {
+                        "0.1.2": {
+                            "name": "@brandonh-msft/native-dlm",
+                            "version": "0.1.2",
+                            "dist": {"integrity": receipt["packages"]["typescript"]["integrity"]},
+                        }
+                    },
+                },
             ) as github_request,
         ):
             release.registry_inventory(
@@ -1530,11 +1621,42 @@ class SynchronizedReleaseTests(unittest.TestCase):
             patch.object(release.python_release, "pypi", return_value=None),
             patch.object(release.typescript_release, "request", return_value=None),
             patch.object(
-                release, "github_package_metadata", return_value={"versions": {"0.1.3": {}}}
+                release,
+                "github_package_metadata",
+                return_value={
+                    "name": "@brandonh-msft/native-dlm",
+                    "versions": {
+                        "0.1.3": {
+                            "name": "@brandonh-msft/native-dlm",
+                            "version": "0.1.3",
+                            "dist": {"integrity": "unrecorded"},
+                        }
+                    },
+                },
             ),
             self.assertRaisesRegex(release.ReleaseError, "GitHub Packages"),
         ):
             release.registry_inventory([], [], [receipt])
+
+    def test_inventory_rejects_conflicting_github_package_receipt(self) -> None:
+        receipt = synced_receipt()
+        metadata = {
+            "name": "@brandonh-msft/native-dlm",
+            "versions": {
+                receipt["version"]: {
+                    "name": "@brandonh-msft/native-dlm",
+                    "version": receipt["version"],
+                    "dist": {"integrity": "wrong"},
+                }
+            },
+        }
+        with (
+            patch.object(release.python_release, "pypi", return_value=None),
+            patch.object(release.typescript_release, "request", return_value=None),
+            patch.object(release, "github_package_metadata", return_value=metadata),
+            self.assertRaisesRegex(release.ReleaseError, "conflicting synchronized release"),
+        ):
+            release.registry_inventory([], [], [receipt], include_dotnet=False)
 
     def test_inventory_ignores_unrelated_npmjs_package_without_legacy_tags(self) -> None:
         with (
