@@ -10,7 +10,7 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import synchronized_release as release
 
@@ -829,6 +829,58 @@ class SynchronizedReleaseTests(unittest.TestCase):
             ):
                 release.reserve("owner/repo", {"head_sha": SOURCE}, receipt)
             github.assert_not_called()
+
+    def test_reservation_write_failures_identify_operation_without_replaying(self) -> None:
+        receipt = synced_receipt()
+        chosen = {
+            "version": receipt["version"],
+            "source": SOURCE,
+            "ci_runs": receipt["ci_runs"],
+        }
+        for fail_reference in (False, True):
+            tag_connection = MagicMock()
+            tag_response = tag_connection.getresponse.return_value
+            tag_response.status = 201 if fail_reference else 422
+            tag_response.read.return_value = json.dumps({"sha": "c" * 40}).encode()
+            ref_connection = MagicMock()
+            ref_response = ref_connection.getresponse.return_value
+            ref_response.status = 403
+            with (
+                self.subTest(fail_reference=fail_reference),
+                patch.object(release, "plan", return_value=chosen),
+                patch.dict(
+                    os.environ,
+                    {
+                        "GH_TOKEN": "private-token",
+                        "GITHUB_RUN_ID": "123",
+                        "ARTIFACT_NAME": receipt["artifact"],
+                    },
+                ),
+                patch.object(
+                    release.python_release.http.client,
+                    "HTTPSConnection",
+                    side_effect=[tag_connection, ref_connection],
+                ) as connections,
+                self.assertRaises(release.python_release.ReleaseError) as error,
+            ):
+                release.reserve("owner/repo", {"head_sha": SOURCE}, receipt)
+            operation = "reference" if fail_reference else "annotated-tag"
+            status = 403 if fail_reference else 422
+            self.assertEqual(
+                str(error.exception),
+                f"Release metadata API failed (GitHub {operation} creation, HTTP {status}); "
+                "reconcile remote state before retrying.",
+            )
+            self.assertEqual(connections.call_count, 2 if fail_reference else 1)
+            tag_connection.request.assert_called_once()
+            tag_connection.close.assert_called_once()
+            if fail_reference:
+                ref_connection.request.assert_called_once()
+                ref_connection.close.assert_called_once()
+                ref_response.read.assert_not_called()
+            else:
+                tag_response.read.assert_not_called()
+                ref_connection.request.assert_not_called()
 
     def test_prior_python_history_accepts_legacy_checks_without_eligibility_marker(self) -> None:
         prior = {

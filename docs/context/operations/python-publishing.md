@@ -166,6 +166,29 @@ Artifacts are uploaded before reserving the tag and retained for 90 days.
 No generated source commit or extra main push is needed, so there is no
 version-bump CI loop.
 
+If reservation fails, keep publishing disabled until the failure and remote
+state are understood. Reservation repeats the read-only planning checks, then
+creates an annotated tag object and its reference in two separate API calls.
+An absent tag reference does not prove that no tag object was created.
+The shared HTTP helper reports a fixed operation category and HTTP status,
+or reports that the status is unavailable for a transport failure. It never
+prints request paths, credentials, payloads or response bodies, and it does
+not retry requests. Do not retry an uncertain write just to collect diagnostics.
+
+Check the failed job's effective `GITHUB_TOKEN` permissions and matching tag
+rules before changing access. A `contents: write` declaration alone does not
+prove that every operation is allowed. Tagging an older source whose workflow
+files differ from the current default branch may require separate workflow
+permission; treat this as a hypothesis until failure evidence confirms it.
+See the [older-commit tagging report](https://github.com/orgs/community/discussions/121022);
+it is supporting evidence, not proof of this run's failure.
+`GITHUB_TOKEN` has no configurable `workflows` permission. If that restriction
+is confirmed, obtain owner approval for a narrowly scoped GitHub App integration
+rather than changing the tested source, weakening tag rules or adding a broad
+token. Limit it to this repository, with Contents and Workflows write access
+and Actions and Packages read access for reservation's planning checks.
+Any integration must retain the existing CI, receipt and registry checks.
+
 The entire release workflow is serialized using GitHub's `queue: max`.
 GitHub retains up to 100 pending runs; overflow runs must be rerun. Queue
 order is not source order. Before a new version is assigned, the helper
