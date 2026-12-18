@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import http.client
 import json
 import os
 import tempfile
@@ -84,6 +85,94 @@ def check_job(marker: str | None = "success") -> dict[str, Any]:
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_metadata_http_failures_report_only_operation_and_status(self) -> None:
+        cases = [
+            ("git/tags", {"message": "private-payload"}, "GitHub annotated-tag creation"),
+            ("git/refs", {"ref": "private-payload"}, "GitHub reference creation"),
+            ("releases", {"body": "private-payload"}, "GitHub release creation"),
+            ("actions/runs/private-run", None, "GitHub CI metadata read"),
+            ("compare/private-source...main", None, "GitHub comparison read"),
+            ("contents/private-file?ref=private-source", None, "GitHub source metadata read"),
+            ("git/matching-refs/tags/private-tag", None, "GitHub tag inventory read"),
+            ("releases/tags/private-tag", None, "GitHub release metadata read"),
+        ]
+        for resource, payload, category in cases:
+            for status in (401, 403, 404, 409, 422, 429, 500, 503):
+                connection = MagicMock()
+                response = connection.getresponse.return_value
+                response.status = status
+                response.read.return_value = b"private-response-body"
+                with (
+                    self.subTest(resource=resource, status=status),
+                    patch.dict(os.environ, {"GH_TOKEN": "private-token"}),
+                    patch.object(release.http.client, "HTTPSConnection", return_value=connection),
+                    pytest.raises(release.ReleaseError) as error,
+                ):
+                    release.https_json(
+                        "api.github.com", f"/repos/private-owner/private-repo/{resource}", payload
+                    )
+                assert str(error.value) == (
+                    f"Release metadata API failed ({category}, HTTP {status}); "
+                    "reconcile remote state before retrying."
+                )
+                response.read.assert_not_called()
+                connection.request.assert_called_once()
+                connection.close.assert_called_once()
+
+    def test_metadata_transport_failure_does_not_leak_or_retry(self) -> None:
+        for failure, status in (
+            (OSError("private-token"), None),
+            (http.client.HTTPException("private-payload"), None),
+            (http.client.IncompleteRead(b"private-response-body"), 201),
+        ):
+            connection = MagicMock()
+            if status is None:
+                connection.getresponse.side_effect = failure
+            else:
+                response = connection.getresponse.return_value
+                response.status = status
+                response.read.side_effect = failure
+            with (
+                self.subTest(failure=type(failure)),
+                patch.dict(os.environ, {"GH_TOKEN": "private-token"}),
+                patch.object(release.http.client, "HTTPSConnection", return_value=connection),
+                pytest.raises(release.ReleaseError) as error,
+            ):
+                release.https_json(
+                    "api.github.com", "/repos/private-owner/private-repo/git/refs", {"ref": "data"}
+                )
+            status_detail = "HTTP status unavailable" if status is None else f"HTTP {status}"
+            assert str(error.value) == (
+                "Release metadata transport failed (GitHub reference creation, "
+                f"{status_detail}); reconcile remote state before retrying."
+            )
+            assert error.value.__suppress_context__
+            connection.request.assert_called_once()
+            connection.close.assert_called_once()
+
+    def test_metadata_optional_missing_and_success_behavior_is_preserved(self) -> None:
+        for status, missing_ok, expected in ((404, True, None), (200, False, '{"ok":true}')):
+            connection = MagicMock()
+            response = connection.getresponse.return_value
+            response.status = status
+            response.read.return_value = b'{"ok":true}'
+            with (
+                self.subTest(status=status),
+                patch.object(release.http.client, "HTTPSConnection", return_value=connection),
+            ):
+                assert (
+                    release.https_json(
+                        "pypi.org", "/pypi/private-project/json", missing_ok=missing_ok
+                    )
+                    == expected
+                )
+            if expected is None:
+                response.read.assert_not_called()
+            else:
+                response.read.assert_called_once_with(8_000_001)
+            connection.request.assert_called_once()
+            connection.close.assert_called_once()
+
     @patch.object(release, "pages")
     def test_release_eligibility_uses_exact_ci_attempt_not_artifacts(
         self, pages: MagicMock

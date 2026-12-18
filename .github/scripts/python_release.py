@@ -38,6 +38,7 @@ def version_tuple(value: str) -> tuple[int, int, int]:
 def https_json(
     host: str, path: str, payload: dict[str, Any] | None = None, *, missing_ok: bool = False
 ) -> str | None:
+    operation = metadata_operation(host, path, write=payload is not None)
     headers = {"User-Agent": "native-dlm-release", "Accept": "application/json"}
     if payload is not None:
         headers["Content-Type"] = "application/json"
@@ -45,6 +46,7 @@ def https_json(
         headers["Authorization"] = f"Bearer {os.environ['GH_TOKEN']}"
         headers["X-GitHub-Api-Version"] = "2022-11-28"
     connection = http.client.HTTPSConnection(host, timeout=30)
+    status: int | None = None
     try:
         connection.request(
             "GET" if payload is None else "POST",
@@ -53,16 +55,53 @@ def https_json(
             headers=headers,
         )
         response = connection.getresponse()
+        status = response.status
         if missing_ok and response.status == 404:
             return None
         require(
-            200 <= response.status < 300, "Release metadata API failed; retry without overwriting."
+            200 <= response.status < 300,
+            f"Release metadata API failed ({operation}, HTTP {response.status}); "
+            "reconcile remote state before retrying.",
         )
         body = response.read(8_000_001)
         require(len(body) <= 8_000_000, "Release metadata exceeds the safe inventory size.")
         return body.decode("utf-8")
+    except (OSError, http.client.HTTPException):
+        status_detail = "HTTP status unavailable" if status is None else f"HTTP {status}"
+        raise ReleaseError(
+            f"Release metadata transport failed ({operation}, {status_detail}); "
+            "reconcile remote state before retrying."
+        ) from None
     finally:
         connection.close()
+
+
+def metadata_operation(host: str, path: str, *, write: bool) -> str:
+    """Describe only fixed operation categories, never request data."""
+    if host == "pypi.org":
+        return "PyPI metadata read"
+    if host != "api.github.com":
+        return "release metadata request"
+    route = re.fullmatch(r"/repos/[^/]+/[^/]+/([^?]+)(?:\?.*)?", path)
+    if route is None:
+        return "GitHub metadata request"
+    resource = route[1]
+    if write:
+        return {
+            "git/tags": "GitHub annotated-tag creation",
+            "git/refs": "GitHub reference creation",
+            "releases": "GitHub release creation",
+        }.get(resource, "GitHub metadata write")
+    for prefix, category in (
+        ("git/", "GitHub tag inventory read"),
+        ("actions/", "GitHub CI metadata read"),
+        ("compare/", "GitHub comparison read"),
+        ("contents/", "GitHub source metadata read"),
+        ("releases/", "GitHub release metadata read"),
+    ):
+        if resource.startswith(prefix):
+            return category
+    return "GitHub metadata read"
 
 
 def github(path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
