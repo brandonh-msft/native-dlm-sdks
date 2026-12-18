@@ -1,7 +1,7 @@
 # .NET CI and GitHub Packages publishing
 
 The NuGet package is `NativeDlm`. It targets only .NET 10 and has no runtime
-package dependencies. It is not published yet. The approved destination is:
+package dependencies. The approved destination is:
 
 ```text
 https://nuget.pkg.github.com/brandonh-msft/index.json
@@ -60,6 +60,37 @@ See [GitHub's NuGet registry guide](https://docs.github.com/en/packages/working-
 for feed authentication.
 
 ## Same-version retries and partial releases
+
+### Read-only 0.1.7 diagnostics
+
+With the diagnostic workflows merged to `main`, run only these checks:
+
+```shell
+gh workflow run nuget-diagnostics.yml --ref main
+gh workflow run npm-diagnostics.yml --ref main
+```
+
+Both require a manual run on this repository's `main` branch. They use only
+`contents: read`, `actions: read`, and `packages: read`, with the short-lived
+Actions token. They download the retained artifact from run `50224793010`,
+check the original receipt hash, and verify every local package hash.
+They do not build, publish, change tags, enable flags, or start a release.
+
+The NuGet check reports the service-index HTTP status and downloads
+`NativeDlm` 0.1.7 from the fixed HTTPS GitHub Packages owner endpoint.
+It compares the archive's SHA-256 with the retained receipt. It never follows
+redirects or uses a download URL supplied by a response.
+The npm check reads package-root metadata, validates the package name and
+version, and compares SHA-512 integrity with the receipt. This confirms
+metadata integrity, not a fresh download of npm archive bytes.
+
+Logs contain fixed operation names and statuses, not tokens, response bodies,
+or response headers. A 404, authentication error, redirect, malformed metadata,
+or hash mismatch fails the check; none proves that retrying publication is safe.
+Leave all publishing flags false after diagnostics. A successful check alone
+does not authorize resuming the interrupted release.
+
+### Release recovery behavior
 
 New immutable receipts use schema 2: one source commit, version, original
 artifact run/name, CI attempts, and SHA-256 hashes for Python, npm, and NuGet
