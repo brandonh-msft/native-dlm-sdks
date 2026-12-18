@@ -41,8 +41,9 @@ outputs, canceled jobs and failed Python checks cannot produce a passing gate.
 There are no paid inference calls, credentials or PR publishing.
 The checkout and uv caches do not persist credentials or PR-supplied caches.
 
-`synchronized-publish.yml` runs after any SDK's CI completes. It requires the
-three aggregate CI checks for the same main-push commit and verifies their
+`synchronized-publish.yml` runs after any SDK's CI completes. It can also run
+manually from `main` with a full lowercase source SHA. Both paths require the
+three aggregate CI checks for the same main-push commit and verify their
 exact attempts. Python and TypeScript matrices must execute; .NET CI must
 execute when .NET or shared release inputs change. The release build always
 revalidates all three SDKs, including .NET 10 tests and coverage, before
@@ -203,26 +204,29 @@ release. Existing release receipts and registry files remain subject to
 verification; recovery of an existing older receipt still uses its original
 source and artifacts.
 
-After merging a change to this release planner and confirming all registry
-prerequisites, enable all three release flags and rerun a successful SDK CI run
-for `624f2378f439a6bd431203801fde538227aa28fa`. The current default-branch
-workflow will release that tested source first. Once all three uploads and
-the release record are verified, process any later eligible sources in order.
+After merging this release workflow and confirming all registry prerequisites,
+an authorized operator can enable the three release flags and manually run
+`synchronized-publish.yml` on `main` with source SHA
+`624f2378f439a6bd431203801fde538227aa28fa`. The planner still verifies the
+original successful CI runs, release history, and registry state. Alternatively,
+rerun a successful SDK CI run for that source within GitHub's rerun window.
+Once all three uploads and the release record are verified, process later
+eligible sources in order.
 A newer source cannot release behind the last tag.
 GitHub permits workflow reruns only within 30 days of the initial run. If that
-bootstrap CI run expires before a successful release, stop publishing: the
-release workflow has no manual dispatch, and the old run cannot be rerun. Do
-not bypass the source-history guard or release an untested source. Obtain
+bootstrap CI run expires before a successful release, use manual dispatch only
+if the original required successful CI runs and their job details remain
+available for verification. If they do not, stop publishing. Do not bypass
+the source-history guard or release an untested source. Obtain
 repository-owner approval for a new bootstrap boundary at a later `main`
 commit that includes the required support change and has successful required
 SDK CI runs that remain rerunnable within GitHub's window. Review all earlier
 eligible CI and release records, then update `SYNC_RELEASE_START` and this
 procedure together before enabling publishing; the new boundary deliberately
-treats earlier successful CI as bootstrap history. Rerun a successful SDK CI
-run for that exact source to trigger the release workflow using the approved
-boundary. If a safe later boundary cannot be established, reconcile the earlier
-eligible sources with their original verified receipts and artifacts before
-proceeding.
+treats earlier successful CI as bootstrap history. Manually dispatch that exact
+source or rerun a successful SDK CI run for it. If a safe later boundary
+cannot be established, reconcile the earlier eligible sources with their
+original verified receipts and artifacts before proceeding.
 If CI finishes out of order, the newer release **fails safely**: rerun it after
 the earlier release finishes. Failed earlier CI does not publish; if that
 old CI later succeeds after a newer version was published, it cannot become

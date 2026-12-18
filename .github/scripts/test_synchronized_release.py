@@ -268,13 +268,18 @@ class SynchronizedReleaseTests(unittest.TestCase):
                     ),
                     "vars.PYPI_PUBLISH_ENABLED != 'true'",
                     "vars.NPM_PUBLISH_ENABLED != 'true'",
-                    "github.event.workflow_run.conclusion == 'success'",
-                    "github.event.workflow_run.event == 'push'",
-                    "github.event.workflow_run.head_branch == 'main'",
-                    "github.event.workflow_run.head_repository.full_name == github.repository",
+                    "((github.event_name == 'workflow_dispatch' && "
+                    "github.ref == 'refs/heads/main') || "
+                    "(github.event_name == 'workflow_run' && "
+                    "github.event.workflow_run.conclusion == 'success' && "
+                    "github.event.workflow_run.event == 'push' && "
+                    "github.event.workflow_run.head_branch == 'main' && "
+                    "github.event.workflow_run.head_repository.full_name == github.repository))",
                 ]
             ),
         )
+        self.assertIn("  workflow_dispatch:\n    inputs:\n      source_sha:", workflow)
+        self.assertIn("        required: true\n        type: string", workflow)
         self.assertIn("https://nuget.pkg.github.com/brandonh-msft/index.json", workflow)
         self.assertNotIn("api.nuget.org", workflow)
         for package in release.PACKAGES:
@@ -300,6 +305,67 @@ class SynchronizedReleaseTests(unittest.TestCase):
         self.assertIn("needs.publish-dotnet.result == 'skipped'", final_job)
         self.assertIn("needs.verify-dotnet.result == 'success'", final_job)
         self.assertIn("needs.verify-dotnet.outputs.present == 'false'", final_job)
+
+    def test_manual_trigger_requires_full_source_sha_and_main(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            event = Path(root) / "event.json"
+            env = {
+                "GITHUB_REPOSITORY": "owner/repo",
+                "GITHUB_EVENT_PATH": str(event),
+                "GITHUB_EVENT_NAME": "workflow_dispatch",
+                "GITHUB_REF": "refs/heads/main",
+            }
+            with patch.dict(os.environ, env):
+                event.write_text(
+                    json.dumps({"inputs": {"source_sha": release.SYNC_RELEASE_START}}),
+                    encoding="utf-8",
+                )
+                self.assertEqual(
+                    release.trigger_context(),
+                    ("owner/repo", {"head_sha": release.SYNC_RELEASE_START}),
+                )
+                for source in ("", "624f237", "A" * 40, "a" * 39 + "\n", "../main", None):
+                    with self.subTest(source=source):
+                        event.write_text(json.dumps({"inputs": {"source_sha": source}}))
+                        with self.assertRaises(release.ReleaseError):
+                            release.trigger_context()
+                event.write_text(json.dumps({"inputs": {"source_sha": SOURCE}}))
+                with (
+                    patch.dict(os.environ, {"GITHUB_REF": "refs/heads/other"}),
+                    self.assertRaisesRegex(release.ReleaseError, "require main"),
+                ):
+                    release.trigger_context()
+
+    def test_workflow_run_trigger_still_requires_matching_live_ci(self) -> None:
+        run = {
+            "id": 123,
+            "head_sha": SOURCE,
+            "workflow_id": 7,
+            "run_attempt": 1,
+            "event": "push",
+            "conclusion": "success",
+            "head_branch": "main",
+            "head_repository": {"full_name": "owner/repo"},
+            "path": release.WORKFLOWS["python"][0],
+        }
+        with tempfile.TemporaryDirectory() as root:
+            event = Path(root) / "event.json"
+            event.write_text(json.dumps({"workflow_run": run}), encoding="utf-8")
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "GITHUB_REPOSITORY": "owner/repo",
+                        "GITHUB_EVENT_PATH": str(event),
+                        "GITHUB_EVENT_NAME": "workflow_run",
+                    },
+                ),
+                patch.object(release, "github", return_value=run) as github,
+            ):
+                self.assertEqual(release.trigger_context(), ("owner/repo", run))
+                github.return_value = run | {"run_attempt": 2}
+                with self.assertRaisesRegex(release.ReleaseError, "live CI run"):
+                    release.trigger_context()
 
     def test_pre_tag_retry_uses_distinct_artifact_names_for_each_attempt(self) -> None:
         receipt = synced_receipt()
