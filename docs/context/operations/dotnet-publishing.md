@@ -78,14 +78,32 @@ They do not build, publish, change tags, enable flags, or start a release.
 
 The NuGet check reports the service-index HTTP status and downloads
 `NativeDlm` 0.1.7 from the fixed HTTPS GitHub Packages owner endpoint.
-It compares the archive's SHA-256 with the retained receipt. It never follows
-redirects or uses a download URL supplied by a response.
+It compares the archive's SHA-256 with the retained receipt. The diagnostic
+allows one HTTP 302 from that endpoint to the exact HTTPS host
+`github-registry-files.githubusercontent.com`. It sends no GitHub token,
+cookies, or referrer to storage, and never follows a second redirect.
+It rejects user information, explicit ports, fragments, ambiguous Location
+headers, and other hosts, including subdomains and suffix lookalikes.
+The host name is logged only after validation; signed paths and queries are
+never logged. Downloads are limited to 32 MB, 30 seconds per socket operation,
+and a checked 60-second deadline across both requests. The job also has a
+five-minute timeout.
+
+[NuGet's API overview](https://learn.microsoft.com/nuget/api/overview#http-status-codes)
+allows GET requests to return 301 or 302 with a `Location` header.
+[GitHub's runner network reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#communication-requirements-for-github-hosted-runners)
+lists `github-registry-files.githubusercontent.com` as a GitHub-owned download
+endpoint. This diagnostic handles only the observed 302 status and this one
+host, not every redirect allowed by NuGet. If the live target differs, stop
+and establish trust before changing the allowlist. This change does not alter
+the production release verifier or authorize release recovery.
+
 The npm check reads package-root metadata, validates the package name and
 version, and compares SHA-512 integrity with the receipt. This confirms
 metadata integrity, not a fresh download of npm archive bytes.
 
 Logs contain fixed operation names and statuses, not tokens, response bodies,
-or response headers. A 404, authentication error, redirect, malformed metadata,
+or response headers. A 404, authentication error, unapproved redirect, malformed metadata,
 or hash mismatch fails the check; none proves that retrying publication is safe.
 Leave all publishing flags false after diagnostics. A successful check alone
 does not authorize resuming the interrupted release.

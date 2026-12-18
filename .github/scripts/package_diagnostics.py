@@ -8,10 +8,15 @@ import http.client
 import json
 import os
 import sys
+import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 import synchronized_release as release
+
+if TYPE_CHECKING:
+    import socket
 
 REQUESTS = {
     "npm-metadata": ("npm.pkg.github.com", "/@brandonh-msft%2fnative-dlm", 8_000_000),
@@ -22,10 +27,65 @@ REQUESTS = {
         32_000_000,
     ),
 }
+NUGET_STORAGE_HOST = "github-registry-files.githubusercontent.com"
+REQUEST_SECONDS = 30
+DOWNLOAD_SECONDS = 60
 
 
 class DiagnosticError(RuntimeError):
     """A read-only check could not establish an exact match."""
+
+
+def redirect_target(locations: list[str]) -> str:
+    if len(locations) != 1:
+        raise DiagnosticError("NuGet download must have exactly one redirect target.")
+    location = locations[0]
+    if (
+        not location
+        or len(location) > 8192
+        or "\\" in location
+        or "#" in location
+        or any(ord(char) <= 32 or ord(char) >= 127 for char in location)
+    ):
+        raise DiagnosticError("NuGet download returned an invalid redirect target.")
+    try:
+        target = urlsplit(location)
+    except ValueError:
+        raise DiagnosticError("NuGet download returned an invalid redirect target.") from None
+    if (
+        target.scheme != "https"
+        or target.netloc != NUGET_STORAGE_HOST
+        or not target.path.startswith("/")
+        or target.path.startswith("//")
+    ):
+        raise DiagnosticError("NuGet download returned an untrusted redirect target.")
+    return target.path + ("?" + target.query if target.query else "")
+
+
+def remaining_timeout(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise DiagnosticError("Registry download exceeded its time limit.")
+    return min(REQUEST_SECONDS, remaining)
+
+
+def read_content(
+    response: http.client.HTTPResponse, sock: socket.socket | None, limit: int, deadline: float
+) -> bytes:
+    chunks: list[bytes] = []
+    size = 0
+    while True:
+        timeout = remaining_timeout(deadline)
+        if sock is not None and sock.fileno() != -1:
+            sock.settimeout(timeout)
+        chunk = response.read1(min(65536, limit + 1 - size))
+        remaining_timeout(deadline)
+        if not chunk:
+            return b"".join(chunks)
+        size += len(chunk)
+        if size > limit:
+            raise DiagnosticError("Registry response exceeds the safe size.")
+        chunks.append(chunk)
 
 
 def request(operation: str) -> bytes:
@@ -38,30 +98,49 @@ def request(operation: str) -> bytes:
         if operation.startswith("nuget-")
         else f"Bearer {token}"
     )
-    connection = http.client.HTTPSConnection(host, timeout=30)
-    try:
-        connection.request(
-            "GET",
-            path,
-            headers={
-                "Authorization": authorization,
-                "User-Agent": "native-dlm-read-only-diagnostics",
-                "Accept": "application/json" if operation != "nuget-download" else "*/*",
-            },
-        )
-        response = connection.getresponse()
-        print(f"operation={operation} status={response.status}", flush=True)
-        if response.status != 200:
-            raise DiagnosticError("Registry visibility is unconfirmed; do not retry publishing.")
-        content = response.read(limit + 1)
-        if len(content) > limit:
-            raise DiagnosticError("Registry response exceeds the safe size.")
-        return content
-    except (OSError, http.client.HTTPException):
-        print(f"operation={operation} status=transport-error", flush=True)
-        raise DiagnosticError("Registry read failed.") from None
-    finally:
-        connection.close()
+    headers = {
+        "User-Agent": "native-dlm-read-only-diagnostics",
+        "Accept": "application/json" if operation != "nuget-download" else "*/*",
+    }
+    request_headers = headers | {"Authorization": authorization}
+    deadline = time.monotonic() + DOWNLOAD_SECONDS
+    for hop in range(2):
+        label = "nuget-storage-download" if hop else operation
+        connection = http.client.HTTPSConnection(host, timeout=remaining_timeout(deadline))
+        response = None
+        try:
+            connection.request("GET", path, headers=request_headers)
+            sock = connection.sock
+            if sock is not None:
+                sock.settimeout(remaining_timeout(deadline))
+            response = connection.getresponse()
+            remaining_timeout(deadline)
+            print(f"operation={label} status={response.status}", flush=True)
+            if operation == "nuget-download" and hop == 0 and response.status == 302:
+                path = redirect_target(
+                    [value for key, value in response.getheaders() if key.lower() == "location"]
+                )
+                host = NUGET_STORAGE_HOST
+                # The signed storage URL authorizes this request, not the GitHub token.
+                request_headers = headers
+                print(
+                    f"operation=nuget-redirect status=validated host={NUGET_STORAGE_HOST}",
+                    flush=True,
+                )
+                continue
+            if response.status != 200:
+                raise DiagnosticError(
+                    "Registry visibility is unconfirmed; do not retry publishing."
+                )
+            return read_content(response, sock, limit, deadline)
+        except (OSError, http.client.HTTPException):
+            print(f"operation={label} status=transport-error", flush=True)
+            raise DiagnosticError("Registry read failed.") from None
+        finally:
+            if response is not None:
+                response.close()
+            connection.close()
+    raise DiagnosticError("NuGet download exceeded the redirect limit.")
 
 
 def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
