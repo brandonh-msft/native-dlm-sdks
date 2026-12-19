@@ -151,6 +151,8 @@ version from the original artifact. A NuGet duplicate response is not proof
 of success: the follow-up byte check must still match. Missing packages are
 polled for up to 120 seconds; conflicts and service failures stop immediately.
 Later versions remain blocked until the interrupted release completes.
+The explicit 0.1.7 recovery is stricter: npm and NuGet must already match the
+receipt, and neither package can be uploaded during that recovery.
 
 Historical schema-1 receipts remain two-package records. Recovery uses their
 original Python/npm artifacts and CI provenance; it neither adds a NuGet

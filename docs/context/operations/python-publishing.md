@@ -41,8 +41,9 @@ outputs, canceled jobs and failed Python checks cannot produce a passing gate.
 There are no paid inference calls, credentials or PR publishing.
 The checkout and uv caches do not persist credentials or PR-supplied caches.
 
-`synchronized-publish.yml` runs after any SDK's CI completes. It can also run
-manually from `main` with a full lowercase source SHA. Both paths require the
+`synchronized-publish.yml` can run after any SDK's CI completes when
+`SYNC_AUTOMATIC_PUBLISH_ENABLED` is `true`. It can also run manually from
+`main` with a full lowercase source SHA. Both paths require the
 three aggregate CI checks for the same main-push commit and verify their
 exact attempts. Python and TypeScript matrices must execute; .NET CI must
 execute when .NET or shared release inputs change. The release build always
@@ -59,6 +60,13 @@ Credentials and package permissions must also be ready. A missing or
 incomplete release blocks later releases. The
 previous Python-only workflow published `0.1.1`; this does not establish that
 the new synchronized workflow has been configured or run.
+
+Set `SYNC_RECOVERY_ONLY` to `true` before enabling the publishing flags for
+0.1.7 recovery. While it is true, only a manual run selecting
+`recover_0_1_7` can plan a release. Automatic publishing also requires the
+separate `SYNC_AUTOMATIC_PUBLISH_ENABLED` opt-in, which defaults to off.
+For normal automatic releases, set that opt-in to `true` and leave
+`SYNC_RECOVERY_ONLY` unset or false.
 
 ## Dependency and interpreter policy
 
@@ -196,15 +204,21 @@ Any integration must retain the existing CI, receipt and registry checks.
 The 0.1.7 build in run
 [50224793010](https://github.com/brandonh-msft/native-dlm-sdks/actions/runs/50224793010)
 succeeded, but reservation failed. The exact 403 cause is not confirmed.
-No publisher ran. The retained artifact expires on March 18, 2027; if it is
-missing or expired, stop and investigate rather than rebuilding it.
+No publisher ran in that original run. Later attempts published npm and NuGet
+0.1.7; PyPI was absent during the recovery investigation. The retained artifact
+expires on March 18, 2027; if it is missing or expired, stop and investigate
+rather than rebuilding it.
 
 The recovery option accepts only that run's original artifact and receipt. It
 checks the run, jobs, artifact ID and digest, receipt hash, package hashes,
 original CI attempts, release order, registry inventory and tag state. It
-does not replace the source or relax tag protections. The App credential is
-used only to reserve the tag and record an npm upload attempt; it is not used
-to publish packages. GitHub revokes each installation token when its job ends.
+requires the existing npm and NuGet packages to match the receipt before any
+upload, and it never uploads either package during recovery. It does not replace
+the source or relax tag protections. The App credential is used only for
+reservation; it is not used to publish packages. GitHub revokes each installation
+token when its job ends.
+The original reserved 0.1.7 release always requires the explicit recovery
+option, even after recovery-only mode is cleared.
 
 Before recovery, an owner must:
 
@@ -219,16 +233,22 @@ Before recovery, an owner must:
    `RELEASE_APP_PRIVATE_KEY`. Do not paste the key into chat or commit it.
    Registry and CI checks continue to use the workflow's `GITHUB_TOKEN`;
    confirm that token can read the relevant package inventories.
-3. Keep all publishing flags false while investigating the 403. Reconcile
-   the original failed write, existing tag refs and registry state. An
-   absent tag ref alone does not establish that no tag object exists. Do not
-   proceed if any prior write or package upload remains uncertain.
-4. After the recovery change is reviewed and merged and the owner authorizes
-   the retry, enable the three synchronized flags. Manually run
+3. Keep all publishing flags false while checking the existing tag and registry
+   state. Do not proceed if a prior write or package upload remains uncertain.
+   Confirm npm and NuGet match the retained receipt and PyPI is absent or
+   matches it. Verify the PyPI trusted publisher configuration.
+4. After this change is reviewed, merged, its required checks pass, and the
+   owner authorizes recovery, ensure
+   no older release runs are running or queued, and set
+   `SYNC_AUTOMATIC_PUBLISH_ENABLED` to false. Set `SYNC_RECOVERY_ONLY` to
+   `true` while all three synchronized flags remain false. Confirm the setting
+   before enabling the three synchronized flags. Manually run
    `synchronized-publish.yml` on `main` with source
    `624f2378f439a6bd431203801fde538227aa28fa` and select
-   `recover_0_1_7`. Monitor that single run. On failure, disable the flags
-   and reconcile before any retry.
+   `recover_0_1_7`. Monitor that single run. Disable all three synchronized
+   flags after it finishes or fails. Reconcile any failure before retrying.
+   Clear `SYNC_RECOVERY_ONLY` only after all flags are false and no release
+   runs remain active or queued.
 
 The App permissions may not fix the 403 if another policy caused it. A
 failure remains a blocker; do not broaden permissions or bypass protection.
@@ -248,14 +268,10 @@ release. Existing release receipts and registry files remain subject to
 verification; recovery of an existing older receipt still uses its original
 source and artifacts.
 
-After merging this release workflow and confirming all registry prerequisites,
-an authorized operator can enable the three release flags and manually run
-`synchronized-publish.yml` on `main` with source SHA
-`624f2378f439a6bd431203801fde538227aa28fa`. The planner still verifies the
-original successful CI runs, release history, and registry state. Alternatively,
-rerun a successful SDK CI run for that source within GitHub's rerun window.
-Once all three uploads and the release record are verified, process later
-eligible sources in order.
+After recovery and verification of all three packages and the release record,
+process later eligible sources in order. For normal releases, an authorized
+operator can dispatch the workflow with the tested source SHA or enable
+`SYNC_AUTOMATIC_PUBLISH_ENABLED` for successful SDK CI runs.
 A newer source cannot release behind the last tag.
 GitHub permits workflow reruns only within 30 days of the initial run. If that
 bootstrap CI run expires before a successful release, use manual dispatch only
