@@ -217,6 +217,8 @@ upload, and it never uploads either package during recovery. It does not replace
 the source or relax tag protections. The App credential is used only for
 reservation; it is not used to publish packages. GitHub revokes each installation
 token when its job ends.
+The original reserved 0.1.7 release always requires the explicit recovery
+option, even after recovery-only mode is cleared.
 
 Before recovery, an owner must:
 

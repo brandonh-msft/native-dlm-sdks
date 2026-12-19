@@ -539,6 +539,29 @@ class SynchronizedReleaseTests(unittest.TestCase):
             )
             self.assertEqual(selected["version"], "0.1.7")
 
+    def test_reserved_original_release_requires_explicit_recovery(self) -> None:
+        receipt = synced_receipt("0.1.7", release.SYNC_RELEASE_START)
+        with (
+            patch.object(release, "records", return_value=[receipt]),
+            patch.object(release, "paired_ci_runs") as ci,
+            self.assertRaisesRegex(release.ReleaseError, "requires explicit recovery"),
+        ):
+            release.plan(release.RECOVERY_REPO, {"head_sha": release.SYNC_RELEASE_START})
+        ci.assert_not_called()
+
+        with (
+            patch.object(release, "records", return_value=[receipt]),
+            patch.object(release, "paired_ci_runs", return_value=({}, {}, {})) as ci,
+            patch.object(release, "ci_state", return_value=(False, False)),
+        ):
+            self.assertIsNone(
+                release.plan(
+                    release.RECOVERY_REPO,
+                    {"head_sha": release.SYNC_RELEASE_START, "recovery": True},
+                )
+            )
+        ci.assert_called_once()
+
     def test_recovery_requires_app_token_before_reservation(self) -> None:
         receipt = synced_receipt("0.1.7", release.SYNC_RELEASE_START)
         trigger = {"head_sha": release.SYNC_RELEASE_START, "recovery": True}

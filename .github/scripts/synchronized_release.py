@@ -828,6 +828,13 @@ def plan(repo: str, trigger: dict[str, Any]) -> dict[str, Any] | None:
     source = trigger["head_sha"]
     synchronized_records = records(repo)
     current = next((item for item in synchronized_records if item["source"] == source), None)
+    require(
+        current is None
+        or current["source"] != SYNC_RELEASE_START
+        or current["version"] != "0.1.7"
+        or trigger.get("recovery") is True,
+        "The interrupted 0.1.7 release requires explicit recovery.",
+    )
     packages = receipt_packages(current) if current else PACKAGES
     runs = paired_ci_runs(repo, trigger, packages)
     require(len(runs) == len(packages), "Incomplete SDK CI run inventory.")
