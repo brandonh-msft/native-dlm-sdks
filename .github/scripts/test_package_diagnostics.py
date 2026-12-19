@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import package_diagnostics as diagnostics
+import python_release
 import release_changes
 from test_synchronized_release import synced_receipt
 
@@ -210,7 +211,7 @@ class PackageDiagnosticsTests(unittest.TestCase):
         output = io.StringIO()
         with (
             redirect_stdout(output),
-            self.assertRaises(diagnostics.DiagnosticError),
+            self.assertRaises(python_release.ReleaseError),
         ):
             diagnostics.redirect_target(
                 ["https://private-token@untrusted.example.invalid:443/private-path?private-query"]
@@ -226,7 +227,7 @@ class PackageDiagnosticsTests(unittest.TestCase):
             output = io.StringIO()
             with (
                 redirect_stdout(output),
-                self.assertRaises(diagnostics.DiagnosticError),
+                self.assertRaises(python_release.ReleaseError),
             ):
                 diagnostics.redirect_target([location])
             self.assertEqual(output.getvalue(), "")

@@ -7,17 +7,20 @@ import hashlib
 import http.client
 import json
 import os
-import re
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
+from typing import Any
 
+import python_release
 import synchronized_release as release
-
-if TYPE_CHECKING:
-    import socket
+from nuget_release import (
+    DOWNLOAD_SECONDS,
+    NUGET_STORAGE_HOST,
+    read_content,
+    redirect_target,
+    remaining_timeout,
+)
 
 REQUESTS = {
     "npm-metadata": ("npm.pkg.github.com", "/@brandonh-msft%2fnative-dlm", 8_000_000),
@@ -28,72 +31,10 @@ REQUESTS = {
         32_000_000,
     ),
 }
-NUGET_STORAGE_HOST = "nugetregistryv2prod.blob.core.windows.net"
-REQUEST_SECONDS = 30
-DOWNLOAD_SECONDS = 60
 
 
 class DiagnosticError(RuntimeError):
     """A read-only check could not establish an exact match."""
-
-
-def redirect_target(locations: list[str]) -> str:
-    if len(locations) != 1:
-        raise DiagnosticError("NuGet download must have exactly one redirect target.")
-    location = locations[0]
-    if (
-        not location
-        or len(location) > 8192
-        or "\\" in location
-        or "#" in location
-        or any(ord(char) <= 32 or ord(char) >= 127 for char in location)
-    ):
-        raise DiagnosticError("NuGet download returned an invalid redirect target.")
-    try:
-        target = urlsplit(location)
-    except ValueError:
-        raise DiagnosticError("NuGet download returned an invalid redirect target.") from None
-    hostname = target.hostname or ""
-    if len(hostname) <= 253 and re.fullmatch(
-        r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-        r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+",
-        hostname,
-    ):
-        print(f"operation=nuget-redirect status=observed host={hostname}", flush=True)
-    if (
-        target.scheme != "https"
-        or target.netloc != NUGET_STORAGE_HOST
-        or not target.path.startswith("/")
-        or target.path.startswith("//")
-    ):
-        raise DiagnosticError("NuGet download returned an untrusted redirect target.")
-    return target.path + ("?" + target.query if target.query else "")
-
-
-def remaining_timeout(deadline: float) -> float:
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise DiagnosticError("Registry download exceeded its time limit.")
-    return min(REQUEST_SECONDS, remaining)
-
-
-def read_content(
-    response: http.client.HTTPResponse, sock: socket.socket | None, limit: int, deadline: float
-) -> bytes:
-    chunks: list[bytes] = []
-    size = 0
-    while True:
-        timeout = remaining_timeout(deadline)
-        if sock is not None and sock.fileno() != -1:
-            sock.settimeout(timeout)
-        chunk = response.read1(min(65536, limit + 1 - size))
-        remaining_timeout(deadline)
-        if not chunk:
-            return b"".join(chunks)
-        size += len(chunk)
-        if size > limit:
-            raise DiagnosticError("Registry response exceeds the safe size.")
-        chunks.append(chunk)
 
 
 def request(operation: str) -> bytes:
@@ -144,6 +85,8 @@ def request(operation: str) -> bytes:
         except (OSError, http.client.HTTPException):
             print(f"operation={label} status=transport-error", flush=True)
             raise DiagnosticError("Registry read failed.") from None
+        except python_release.ReleaseError as error:
+            raise DiagnosticError(str(error)) from None
         finally:
             if response is not None:
                 response.close()
@@ -217,6 +160,7 @@ def main() -> int:
         TypeError,
         http.client.HTTPException,
         release.ReleaseError,
+        python_release.ReleaseError,
     ):
         print("::error::Diagnostic validation failed; release state is unchanged.", file=sys.stderr)
         return 1

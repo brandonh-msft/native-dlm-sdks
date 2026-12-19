@@ -107,8 +107,8 @@ The allowlist pins that observed host, not every Azure Blob account or every
 domain in the API response. This diagnostic handles only the observed 302
 status and this one host, not every redirect allowed by NuGet.
 If the live target differs, stop and establish trust before changing the
-allowlist. This change does not alter the production release verifier or
-authorize release recovery.
+allowlist. Production NuGet archive verification shares these validation and
+transfer-limit helpers. Diagnostics do not authorize release recovery.
 
 The npm check reads package-root metadata, validates the package name and
 version, and compares SHA-512 integrity with the receipt. This confirms
@@ -134,8 +134,14 @@ The .NET CI package check uses the same destination as the release build.
 
 All three read-only preflight jobs must pass before any publisher runs.
 NuGet verification discovers the package-download endpoint from the service
-index and permits only HTTPS on the approved owner feed, without redirects.
-It compares downloaded `.nupkg` bytes with the immutable SHA-256 hash.
+index and permits only HTTPS on the approved owner feed. Feed metadata requests
+never follow redirects. Archive verification permits one HTTP 302 to the exact
+HTTPS host `nugetregistryv2prod.blob.core.windows.net`, without forwarding the
+GitHub token or other credentials. It rejects every subsequent redirect and
+compares the downloaded `.nupkg` bytes with the immutable SHA-256 hash.
+The same strict target validation and transfer limits used by diagnostics apply.
+Only a 404 from the original owner feed may mean absence; a 404 from redirected
+storage fails closed instead of allowing another upload.
 Authentication failures, unexpected endpoints, conflicting bytes, and unknown
 published versions stop the release instead of appearing as an absent package.
 
