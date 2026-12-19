@@ -1289,14 +1289,24 @@ def mark_npm_attempt(repo: str, receipt: dict[str, Any]) -> None:
     github_tag_write(f"repos/{repo}/git/refs", {"ref": f"refs/tags/{name}", "sha": sha})
 
 
-def verify_command(repo: str, receipt: dict[str, Any], command: str) -> None:
+def verify_command(
+    repo: str, receipt: dict[str, Any], command: str, *, recovery: bool = False
+) -> None:
     if command == "mark-npm-attempt":
+        require(not recovery, "npm uploads are prohibited during 0.1.7 recovery.")
         mark_npm_attempt(repo, receipt)
+        return
+    if recovery and command == "verify-dotnet":
+        require("dotnet" in receipt["packages"], "Recovery receipt must include NuGet.")
+        require(remote_package(receipt, "dotnet"), "Recovery requires a matching NuGet package.")
+        output({"published": "true", "present": "true"})
         return
     if command not in {"verify-typescript", "prepublish-typescript"}:
         verify_package(receipt, command.removeprefix("verify-"))
         return
     complete = remote_package(receipt, "typescript")
+    if recovery:
+        require(complete, "Recovery requires a matching npm package.")
     if not complete:
         check_npm_attempts(repo, receipt)
     output({"published": str(complete).lower()})
@@ -1384,7 +1394,7 @@ def main() -> None:
         "prepublish-typescript",
         "mark-npm-attempt",
     }:
-        verify_command(repo, receipt, command)
+        verify_command(repo, receipt, command, recovery=trigger.get("recovery") is True)
         return
     if command in {f"complete-{package}" for package in PACKAGES}:
         wait_for_package(receipt, command.removeprefix("complete-"))

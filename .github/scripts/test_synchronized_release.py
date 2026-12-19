@@ -268,9 +268,12 @@ class SynchronizedReleaseTests(unittest.TestCase):
                     ),
                     "vars.PYPI_PUBLISH_ENABLED != 'true'",
                     "vars.NPM_PUBLISH_ENABLED != 'true'",
+                    "(vars.SYNC_RECOVERY_ONLY != 'true' || "
+                    "(github.event_name == 'workflow_dispatch' && inputs.recover_0_1_7))",
                     "((github.event_name == 'workflow_dispatch' && "
                     "github.ref == 'refs/heads/main') || "
                     "(github.event_name == 'workflow_run' && "
+                    "vars.SYNC_AUTOMATIC_PUBLISH_ENABLED == 'true' && "
                     "github.event.workflow_run.conclusion == 'success' && "
                     "github.event.workflow_run.event == 'push' && "
                     "github.event.workflow_run.head_branch == 'main' && "
@@ -558,7 +561,6 @@ class SynchronizedReleaseTests(unittest.TestCase):
         plan = workflow.split("\n  plan:", 1)[1].split("\n  build:", 1)[0]
         build = workflow.split("\n  build:", 1)[1].split("\n  reserve:", 1)[0]
         reserve = workflow.split("\n  reserve:", 1)[1].split("\n  publish-python:", 1)[0]
-        npm = workflow.split("\n  publish-typescript:", 1)[1].split("\n  publish-dotnet:", 1)[0]
         self.assertIn("run-id: 50224793010", plan)
         self.assertIn("needs.plan.outputs.recovery != 'true'", build)
         self.assertIn("needs.build.result == 'success'", reserve)
@@ -566,11 +568,98 @@ class SynchronizedReleaseTests(unittest.TestCase):
             "needs.plan.outputs.recovery == 'true' && needs.build.result == 'skipped'", reserve
         )
         self.assertIn("run-id: ${{ needs.plan.outputs.artifact_run }}", reserve)
-        for job in (reserve, npm):
-            self.assertIn("permission-contents: write", job)
-            self.assertIn("permission-workflows: write", job)
-            self.assertIn("RELEASE_APP_TOKEN: ${{ steps.recovery-token.outputs.token }}", job)
-        self.assertEqual(workflow.count("actions/create-github-app-token@"), 2)
+        self.assertIn("permission-contents: write", reserve)
+        self.assertIn("permission-workflows: write", reserve)
+        self.assertIn("RELEASE_APP_TOKEN: ${{ steps.recovery-token.outputs.token }}", reserve)
+        self.assertEqual(workflow.count("actions/create-github-app-token@"), 1)
+
+    def test_recovery_requires_both_remote_packages_to_match(self) -> None:
+        receipt = synced_receipt("0.1.7", release.SYNC_RELEASE_START)
+        for package, command in (
+            ("typescript", "verify-typescript"),
+            ("typescript", "prepublish-typescript"),
+            ("dotnet", "verify-dotnet"),
+        ):
+            for result in (True, False, release.ReleaseError("Package bytes do not match.")):
+                with (
+                    self.subTest(command=command, result=result),
+                    patch.object(release, "remote_package", side_effect=[result]) as remote,
+                    patch.object(release, "output") as output,
+                    patch.object(release, "check_npm_attempts") as attempts,
+                ):
+                    if result is True:
+                        release.verify_command("owner/repo", receipt, command, recovery=True)
+                        self.assertEqual(output.call_args.args[0]["published"], "true")
+                    else:
+                        with self.assertRaises(release.ReleaseError):
+                            release.verify_command("owner/repo", receipt, command, recovery=True)
+                        output.assert_not_called()
+                    remote.assert_called_once_with(receipt, package)
+                    attempts.assert_not_called()
+        with (
+            patch.object(release, "remote_package") as remote,
+            self.assertRaisesRegex(release.ReleaseError, "must include NuGet"),
+        ):
+            release.verify_command(
+                "owner/repo", synced_receipt(legacy=True), "verify-dotnet", recovery=True
+            )
+        remote.assert_not_called()
+
+    def test_recovery_never_records_npm_upload_attempt(self) -> None:
+        with (
+            patch.object(release, "mark_npm_attempt") as mark,
+            self.assertRaisesRegex(release.ReleaseError, "prohibited"),
+        ):
+            release.verify_command(
+                "owner/repo", synced_receipt(), "mark-npm-attempt", recovery=True
+            )
+        mark.assert_not_called()
+
+    def test_recovery_main_rejects_missing_packages_after_receipt_checks(self) -> None:
+        receipt = synced_receipt("0.1.7", release.SYNC_RELEASE_START)
+        trigger = {"head_sha": release.SYNC_RELEASE_START, "recovery": True}
+        for package in ("typescript", "dotnet"):
+            with (
+                self.subTest(package=package),
+                patch.object(
+                    release, "trigger_context", return_value=(release.RECOVERY_REPO, trigger)
+                ),
+                patch.object(release, "read_receipt", return_value=receipt),
+                patch.object(release, "verify_recovery") as verify,
+                patch.object(release, "records", return_value=[receipt]),
+                patch.object(release, "remote_package", return_value=False),
+                patch.object(release, "output") as output,
+                patch("sys.argv", ["synchronized_release.py", f"verify-{package}", "dist"]),
+                self.assertRaises(release.ReleaseError),
+            ):
+                release.main()
+            verify.assert_called_once()
+            output.assert_not_called()
+
+    def test_recovery_workflow_blocks_uploads_and_requires_verified_packages(self) -> None:
+        workflow = (
+            Path(__file__).parent.parent / "workflows" / "synchronized-publish.yml"
+        ).read_text(encoding="utf-8")
+        python = workflow.split("\n  publish-python:", 1)[1].split("\n  publish-typescript:", 1)[0]
+        npm = workflow.split("\n  publish-typescript:", 1)[1].split("\n  publish-dotnet:", 1)[0]
+        dotnet = workflow.split("\n  publish-dotnet:", 1)[1].split("\n  verify-dotnet:", 1)[0]
+        for required in (
+            "typescript.outputs.published",
+            "dotnet.outputs.present",
+            "dotnet.outputs.published",
+        ):
+            self.assertIn(f"needs.verify-{required} == 'true'", python)
+        for step in ("Record npm upload attempt", "Publish with scoped GitHub Packages token"):
+            self.assertIn(
+                "if: needs.plan.outputs.recovery != 'true' && "
+                "steps.recheck.outputs.published == 'false'",
+                npm.split(f"- name: {step}", 1)[1].split("\n      - ", 1)[0],
+            )
+        self.assertIn(
+            "if: needs.plan.outputs.recovery != 'true' && "
+            "needs.verify-dotnet.outputs.published == 'false'",
+            dotnet.split("- name: Publish NuGet package to GitHub Packages", 1)[1],
+        )
 
     def test_workflow_run_trigger_still_requires_matching_live_ci(self) -> None:
         run = {
@@ -1091,7 +1180,7 @@ class SynchronizedReleaseTests(unittest.TestCase):
         job = workflow.split("  publish-typescript:", 1)[1].split("  publish-dotnet:", 1)[0]
         self.assertIn("name: Publish npm ${{ needs.plan.outputs.version }}", job)
         self.assertIn("synchronized_release.py prepublish-typescript dist", job)
-        self.assertIn("if: steps.recheck.outputs.published == 'false'", job)
+        self.assertIn("steps.recheck.outputs.published == 'false'", job)
         self.assertIn("synchronized_release.py mark-npm-attempt dist", job)
         self.assertLess(job.index("npm config set"), job.index("prepublish-typescript"))
         self.assertLess(job.index("prepublish-typescript"), job.index("mark-npm-attempt"))
