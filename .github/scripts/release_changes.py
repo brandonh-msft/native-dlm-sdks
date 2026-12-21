@@ -44,8 +44,11 @@ TYPESCRIPT_RELEASE_WORKFLOWS = {
 }
 
 DIAGNOSTIC_INPUTS = {
+    ".github/scripts/package_badges.py",
+    ".github/scripts/test_package_badges.py",
     ".github/scripts/package_diagnostics.py",
     ".github/scripts/test_package_diagnostics.py",
+    ".github/workflows/package-badges.yml",
     ".github/workflows/npm-diagnostics.yml",
     ".github/workflows/nuget-diagnostics.yml",
 }
