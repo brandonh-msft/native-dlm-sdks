@@ -33,8 +33,11 @@ jobs:
       vars.SYNC_NUGET_PUBLISH_ENABLED == 'true' &&
       vars.PYPI_PUBLISH_ENABLED != 'true' &&
       vars.NPM_PUBLISH_ENABLED != 'true' &&
+      (vars.SYNC_RECOVERY_ONLY != 'true' ||
+       (github.event_name == 'workflow_dispatch' && inputs.recover_0_1_7)) &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
        (github.event_name == 'workflow_run' &&
+        vars.SYNC_AUTOMATIC_PUBLISH_ENABLED == 'true' &&
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.head_branch == 'main' &&
@@ -224,7 +227,11 @@ jobs:
       needs.build.result != 'cancelled' && needs.reserve.result != 'cancelled' &&
       (needs.plan.outputs.existing == 'true' || needs.reserve.result == 'success') &&
       needs.verify-python.result == 'success' && needs.verify-typescript.result == 'success' &&
-      needs.verify-dotnet.result == 'success'
+      needs.verify-dotnet.result == 'success' &&
+      (needs.plan.outputs.recovery != 'true' ||
+       (needs.verify-typescript.outputs.published == 'true' &&
+        needs.verify-dotnet.outputs.present == 'true' &&
+        needs.verify-dotnet.outputs.published == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -305,23 +312,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NPM_CONFIRMED_ABSENT_ATTEMPTS: ${{ vars.NPM_CONFIRMED_ABSENT_ATTEMPTS }}
         run: python3 .github/scripts/synchronized_release.py prepublish-typescript dist
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        id: recovery-token
-        if: needs.plan.outputs.recovery == 'true' && steps.recheck.outputs.published == 'false'
-        with:
-          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          permission-contents: write
-          permission-workflows: write
       - name: Record npm upload attempt
-        if: steps.recheck.outputs.published == 'false'
+        if: needs.plan.outputs.recovery != 'true' && steps.recheck.outputs.published == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_APP_TOKEN: ${{ steps.recovery-token.outputs.token }}
           NPM_CONFIRMED_ABSENT_ATTEMPTS: ${{ vars.NPM_CONFIRMED_ABSENT_ATTEMPTS }}
         run: python3 .github/scripts/synchronized_release.py mark-npm-attempt dist
       - name: Publish with scoped GitHub Packages token
-        if: steps.recheck.outputs.published == 'false'
+        if: needs.plan.outputs.recovery != 'true' && steps.recheck.outputs.published == 'false'
         env:
           PACKAGE: ${{ needs.plan.outputs.version }}
           NPM_CONFIG_REGISTRY: https://npm.pkg.github.com
@@ -363,11 +361,11 @@ jobs:
           run-id: ${{ needs.plan.outputs.artifact_run }}
           github-token: ${{ github.token }}
       - uses: actions/setup-dotnet@d4c94342e560b34958eacfc5d055d21461ed1c5d # v5.0.0
-        if: needs.verify-dotnet.outputs.published == 'false'
+        if: needs.plan.outputs.recovery != 'true' && needs.verify-dotnet.outputs.published == 'false'
         with:
           dotnet-version: '10.0.x'
       - name: Publish NuGet package to GitHub Packages
-        if: needs.verify-dotnet.outputs.published == 'false'
+        if: needs.plan.outputs.recovery != 'true' && needs.verify-dotnet.outputs.published == 'false'
         env:
           PACKAGE: ${{ needs.plan.outputs.version }}
           GH_TOKEN: ${{ github.token }}
