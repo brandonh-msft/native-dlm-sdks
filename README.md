@@ -6,11 +6,12 @@ This repository houses language SDKs.
 | SDK | Package / import | Documentation | Build and test |
 |---|---|---|---|
 | Python 3.13+<br>[![PyPI version](https://img.shields.io/pypi/v/native-dlm)](https://pypi.org/project/native-dlm/) | `native-dlm` / `native_dlm` | [Usage and API](python/README.md) | [![Python CI](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/python-ci.yml/badge.svg?branch=main)](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/python-ci.yml?query=branch%3Amain) |
-| TypeScript / Node 22+<br>[![Shared release version](https://img.shields.io/github/v/release/brandonh-msft/native-dlm-sdks?label=shared%20release)](https://github.com/brandonh-msft/native-dlm-sdks/pkgs/npm/native-dlm) | `@brandonh-msft/native-dlm` | [Usage and API](typescript/README.md) | [![TypeScript CI](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/typescript-ci.yml/badge.svg?branch=main)](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/typescript-ci.yml?query=branch%3Amain) |
-| .NET 10<br>[![Shared release version](https://img.shields.io/github/v/release/brandonh-msft/native-dlm-sdks?label=shared%20release)](https://github.com/brandonh-msft/native-dlm-sdks/pkgs/nuget/NativeDlm) | `NativeDlm` | [Usage and API](dotnet/README.md) | [![.NET CI](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/dotnet-ci.yml/badge.svg?branch=main)](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/dotnet-ci.yml?query=branch%3Amain) |
+| TypeScript / Node 22+<br>[![Shared release version](https://img.shields.io/pypi/v/native-dlm?label=shared%20release)](https://github.com/brandonh-msft/native-dlm-sdks/pkgs/npm/native-dlm) | `@brandonh-msft/native-dlm` | [Usage and API](typescript/README.md) | [![TypeScript CI](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/typescript-ci.yml/badge.svg?branch=main)](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/typescript-ci.yml?query=branch%3Amain) |
+| .NET 10<br>[![Shared release version](https://img.shields.io/pypi/v/native-dlm?label=shared%20release)](https://github.com/brandonh-msft/native-dlm-sdks/pkgs/nuget/NativeDlm) | `NativeDlm` | [Usage and API](dotnet/README.md) | [![.NET CI](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/dotnet-ci.yml/badge.svg?branch=main)](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/dotnet-ci.yml?query=branch%3Amain) |
 
 TypeScript and .NET packages are available from GitHub Packages. Their badges
-show the latest shared GitHub release, not live registry versions.
+show the latest PyPI version of the synchronized SDKs, not live GitHub Packages
+registry versions.
 
 Choices carry both a key and a description. Each call supplies the state to
 evaluate, and selection returns the original matching choice object rather
