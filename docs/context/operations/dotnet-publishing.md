@@ -11,6 +11,31 @@ Publishing remains disabled until all three release flags are enabled.
 Do not enable repository publishing variables without separate authorization
 and registry setup.
 
+## Package badge snapshots
+
+The README's GitHub Packages badges use snapshots, not live registry queries.
+The `Package badge snapshots` workflow selects the latest completed
+schema-2 release, checks its immutable receipt against each package using
+authenticated registry verification, and writes badge JSON to the separate
+`package-badge-snapshots` branch. It does not publish packages or update `main`.
+The SDK CI workflows run on pushes to `main`, not on snapshot branch pushes.
+
+The workflow is disabled unless `PACKAGE_BADGES_ENABLED` is `true`. Do not
+enable it without authorization. The GitHub App configured for releases
+needs permission to create and update the snapshot branch. Before enabling,
+restrict who can update that branch and ensure the app is allowed to write.
+On the first successful run the workflow creates the branch and both badges.
+Until then, the badges show an error because their data is unavailable.
+
+The workflow runs after synchronized release runs and every six hours, and
+supports a manual dispatch from `main`. A failed package verification writes
+an error badge for that package. If the workflow cannot find a valid release,
+cannot start, or cannot update the branch, earlier snapshots remain in place.
+Check its run history and the `badges/metadata.json` check time before relying
+on a version. GitHub and Shields caches and workflow delays can make snapshots
+stale; the Python badge has its own PyPI cache. Never use a badge to decide
+whether to retry an upload or recover a release.
+
 ## CI and release checks
 
 `.NET CI` uses only the .NET 10 SDK. A cheap change-detection job and the stable
