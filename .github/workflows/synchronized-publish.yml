@@ -1,6 +1,8 @@
 name: Synchronized SDK release
 
 on:
+  schedule:
+    - cron: '*/15 * * * *'
   workflow_dispatch:
     inputs:
       source_sha:
@@ -21,9 +23,12 @@ permissions:
   contents: read
   actions: read
 
+env:
+  SYNC_AUTOMATIC_START_SHA: ${{ vars.SYNC_AUTOMATIC_START_SHA }}
+
 concurrency:
   group: synchronized-native-dlm-release
-  queue: max
+  cancel-in-progress: false
 
 jobs:
   plan:
@@ -36,6 +41,8 @@ jobs:
       (vars.SYNC_RECOVERY_ONLY != 'true' ||
        (github.event_name == 'workflow_dispatch' && inputs.recover_0_1_7)) &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'schedule' &&
+        vars.SYNC_AUTOMATIC_PUBLISH_ENABLED == 'true') ||
        (github.event_name == 'workflow_run' &&
         vars.SYNC_AUTOMATIC_PUBLISH_ENABLED == 'true' &&
         github.event.workflow_run.conclusion == 'success' &&
@@ -189,6 +196,8 @@ jobs:
        (needs.plan.outputs.recovery == 'true' && needs.build.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      RELEASE_SOURCE: ${{ needs.plan.outputs.source }}
     permissions:
       contents: write
       actions: read
@@ -207,7 +216,6 @@ jobs:
           github-token: ${{ github.token }}
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: recovery-token
-        if: needs.plan.outputs.recovery == 'true'
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -234,6 +242,8 @@ jobs:
         needs.verify-dotnet.outputs.published == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      RELEASE_SOURCE: ${{ needs.plan.outputs.source }}
     environment:
       name: pypi
       url: https://pypi.org/project/native-dlm/
@@ -279,6 +289,8 @@ jobs:
       needs.verify-dotnet.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      RELEASE_SOURCE: ${{ needs.plan.outputs.source }}
     environment:
       name: npm
       url: https://github.com/brandonh-msft/native-dlm-python/packages
@@ -314,8 +326,18 @@ jobs:
         run: python3 .github/scripts/synchronized_release.py prepublish-typescript dist
       - name: Record npm upload attempt
         if: needs.plan.outputs.recovery != 'true' && steps.recheck.outputs.published == 'false'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: attempt-token
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+      - name: Save npm upload attempt before publishing
+        if: needs.plan.outputs.recovery != 'true' && steps.recheck.outputs.published == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_APP_TOKEN: ${{ steps.attempt-token.outputs.token }}
           NPM_CONFIRMED_ABSENT_ATTEMPTS: ${{ vars.NPM_CONFIRMED_ABSENT_ATTEMPTS }}
         run: python3 .github/scripts/synchronized_release.py mark-npm-attempt dist
       - name: Publish with scoped GitHub Packages token
@@ -341,6 +363,8 @@ jobs:
       needs.verify-dotnet.result == 'success' && needs.verify-dotnet.outputs.present == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      RELEASE_SOURCE: ${{ needs.plan.outputs.source }}
     environment:
       name: nuget
       url: https://github.com/brandonh-msft/native-dlm-python/packages
@@ -388,6 +412,8 @@ jobs:
       (needs.plan.outputs.existing == 'true' || needs.reserve.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      RELEASE_SOURCE: ${{ needs.plan.outputs.source }}
     permissions:
       contents: read
       actions: read
@@ -420,6 +446,8 @@ jobs:
       (needs.plan.outputs.existing == 'true' || needs.reserve.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      RELEASE_SOURCE: ${{ needs.plan.outputs.source }}
     permissions:
       contents: read
       actions: read
@@ -452,6 +480,8 @@ jobs:
       (needs.plan.outputs.existing == 'true' || needs.reserve.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      RELEASE_SOURCE: ${{ needs.plan.outputs.source }}
     permissions:
       contents: read
       actions: read
@@ -486,6 +516,8 @@ jobs:
         needs.verify-dotnet.outputs.present == 'false'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      RELEASE_SOURCE: ${{ needs.plan.outputs.source }}
     permissions:
       contents: write
       actions: read
@@ -502,6 +534,14 @@ jobs:
           path: dist
           run-id: ${{ needs.plan.outputs.artifact_run }}
           github-token: ${{ github.token }}
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: release-token
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
       - env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_APP_TOKEN: ${{ steps.release-token.outputs.token }}
         run: python3 .github/scripts/synchronized_release.py github-release dist

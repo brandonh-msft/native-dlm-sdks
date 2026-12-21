@@ -435,6 +435,9 @@ def trigger_context() -> tuple[str, dict[str, Any]]:
     repo = os.environ["GITHUB_REPOSITORY"]
     require(bool(re.fullmatch(r"[\w.-]+/[\w.-]+", repo)), "Invalid repository identity.")
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    if os.environ["GITHUB_EVENT_NAME"] == "schedule":
+        require(os.environ["GITHUB_REF"] == "refs/heads/main", "Scheduled releases require main.")
+        return repo, {"automatic": True}
     if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
         require(os.environ["GITHUB_REF"] == "refs/heads/main", "Manual releases require main.")
         inputs = event.get("inputs")
@@ -473,15 +476,89 @@ def trigger_context() -> tuple[str, dict[str, Any]]:
         and live.get("path") == run["path"],
         "Release trigger no longer matches the live CI run.",
     )
-    return repo, run
+    return repo, run | {"automatic": True}
+
+
+def automatic_commits(repo: str) -> list[str]:
+    """Read main's first-parent commits after the explicit activation boundary."""
+    boundary = os.environ.get("SYNC_AUTOMATIC_START_SHA", "")
+    require(
+        bool(re.fullmatch(r"[a-f0-9]{40}", boundary)),
+        "Set a reviewed full SYNC_AUTOMATIC_START_SHA before automatic publishing.",
+    )
+    commits: list[str] = []
+    revision = "main"
+    for _ in range(1000):
+        commit = object_value(github(f"repos/{repo}/commits/{revision}"), "Invalid main history.")
+        source = string_value(commit.get("sha"), "Invalid main commit.")
+        require(bool(re.fullmatch(r"[a-f0-9]{40}", source)), "Invalid main commit SHA.")
+        if source == boundary:
+            return list(reversed(commits))
+        require(source not in commits, "Main history contains a cycle.")
+        commits.append(source)
+        parents_value = commit.get("parents")
+        require(
+            isinstance(parents_value, list) and len(cast("list[Any]", parents_value)) > 0,
+            "Automatic release boundary is not on main's first-parent history.",
+        )
+        parents = cast("list[Any]", parents_value)
+        revision = string_value(
+            object_value(parents[0], "Invalid main parent.").get("sha"), "Invalid main parent."
+        )
+        require(bool(re.fullmatch(r"[a-f0-9]{40}", revision)), "Invalid main parent SHA.")
+    raise ReleaseError("Automatic history exceeds 1000 commits; review the activation boundary.")
+
+
+def completed_release(repo: str, receipt: dict[str, Any]) -> bool:
+    value = python_release.https_json(
+        "api.github.com",
+        f"/repos/{repo}/releases/tags/{TAG_PREFIX}{receipt['version']}",
+        missing_ok=True,
+    )
+    if value is None:
+        return False
+    release = object_value(json.loads(value), "Invalid GitHub Release.")
+    require(
+        release.get("tag_name") == TAG_PREFIX + receipt["version"]
+        and release.get("draft") is False
+        and release.get("prerelease") is False
+        and isinstance(release.get("published_at"), str),
+        "GitHub Release is not a completed synchronized release.",
+    )
+    return True
+
+
+def automatic_source(repo: str) -> str | None:
+    """Reconcile the durable main history, not the order of workflow events."""
+    history = records(repo)
+    # Check every historical package, including the recovered baseline, before advancing.
+    verify_history(python_release.records(repo), typescript_release.records(repo), history, None)
+    commits = automatic_commits(repo)
+    recorded = {item["source"]: item for item in history}
+    for receipt in history:
+        if receipt["source"] not in commits:
+            require(
+                completed_release(repo, receipt),
+                "An earlier GitHub Release is unfinished; reconcile it before publishing.",
+            )
+    pending = None
+    for source in commits:
+        receipt = recorded.get(source)
+        if receipt is None or not completed_release(repo, receipt):
+            if pending is None:
+                pending = source
+        else:
+            require(pending is None, "Automatic release history skipped an earlier main commit.")
+    return pending
 
 
 def list_ci_runs(repo: str, workflow_path: str, source: str) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
+    source_filter = f"head_sha={source}&" if source else ""
     for page in range(1, 11):
         response = github(
             f"repos/{repo}/actions/workflows/{Path(workflow_path).name}/runs"
-            f"?head_sha={source}&event=push&branch=main&per_page=100&page={page}"
+            f"?{source_filter}event=push&branch=main&per_page=100&page={page}"
         )
         require(isinstance(response, dict), "Invalid SDK CI run inventory.")
         response_object = cast("dict[str, Any]", response)
@@ -495,7 +572,12 @@ def list_ci_runs(repo: str, workflow_path: str, source: str) -> list[dict[str, A
 
 
 def latest_ci_run(
-    repo: str, package: str, source: str, triggering_run: dict[str, Any]
+    repo: str,
+    package: str,
+    source: str,
+    triggering_run: dict[str, Any],
+    *,
+    all_commits: bool = False,
 ) -> dict[str, Any] | None:
     path = WORKFLOWS[package][0]
     runs = list_ci_runs(repo, path, source)
@@ -503,10 +585,24 @@ def latest_ci_run(
         runs = [run for run in runs if run.get("id") != triggering_run.get("id")]
         runs.append(triggering_run)
     matching = [run for run in runs if valid_run(run, repo, path) and run.get("head_sha") == source]
+    if not matching and all_commits:
+        # A multi-commit push has one workflow run, with checks for each source SHA.
+        for run in list_ci_runs(repo, path, ""):
+            if not valid_run(run, repo, path) or run.get("status") != "completed":
+                continue
+            jobs = python_release.pages(
+                f"repos/{repo}/actions/runs/{run['id']}/attempts/{run['run_attempt']}"
+                "/jobs?per_page=100",
+                "jobs",
+            )
+            name = WORKFLOWS[package][1].removesuffix(" checks") + f" source {source}"
+            if any(job.get("name") == name for job in jobs):
+                matching.append(run)
     if not matching:
         return None
     matching.sort(key=lambda item: (item.get("run_number", 0), item.get("run_attempt", 0)))
-    return matching[-1]
+    selected = matching[-1]
+    return selected | {"tested_source": source} if all_commits else selected
 
 
 def ci_check(repo: str, package: str, run: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
@@ -526,6 +622,16 @@ def ci_check(repo: str, package: str, run: dict[str, Any]) -> tuple[bool, dict[s
     checks = [job for job in jobs if job.get("name") == job_name]
     require(len(checks) == 1, "SDK CI must have exactly one required checks job.")
     check = checks[0]
+    source = run.get("tested_source", run["head_sha"])
+    source_name = job_name.removesuffix(" checks") + f" source {source}"
+    source_checks = [job for job in jobs if job.get("name") == source_name]
+    if source_checks or "tested_source" in run:
+        require(
+            check.get("status") == "completed" and check.get("conclusion") == "success",
+            "The stable SDK CI aggregate must pass.",
+        )
+        require(len(source_checks) == 1, "SDK CI omitted the exact source's checks.")
+        check = source_checks[0]
     require(
         check.get("head_sha") == run["head_sha"]
         and check.get("run_id") == run["id"]
@@ -575,7 +681,20 @@ def paired_ci_runs(
     source = trigger["head_sha"]
     deadline = time.monotonic() + 1500
     while True:
-        runs = [latest_ci_run(repo, package, source, trigger) for package in packages]
+        runs = [
+            latest_ci_run(
+                repo,
+                package,
+                source,
+                trigger,
+                all_commits=trigger.get("automatic") is True
+                or (
+                    bool(os.environ.get("SYNC_AUTOMATIC_START_SHA"))
+                    and trigger.get("recovery") is not True
+                ),
+            )
+            for package in packages
+        ]
         if all(run is not None and run.get("status") == "completed" for run in runs):
             completed = tuple(cast("dict[str, Any]", run) for run in runs)
             require(
@@ -824,8 +943,65 @@ def prior_ci_history(
             )
 
 
+def automatic_ci_ready(repo: str, source: str) -> bool:
+    require(source == automatic_source(repo), "Automatic release source is no longer next.")
+    pending = [latest_ci_run(repo, package, source, {}, all_commits=True) for package in PACKAGES]
+    if any(run is None or run.get("status") != "completed" for run in pending):
+        print(f"Waiting for all three main-push SDK CI runs for {source}.", flush=True)
+        return False
+    return True
+
+
+def verify_prior_sources(
+    repo: str,
+    source: str,
+    runs: tuple[dict[str, Any], ...],
+    python_records: list[dict[str, Any]],
+    typescript_records: list[dict[str, Any]],
+    synchronized_records: list[dict[str, Any]],
+) -> None:
+    if os.environ.get("SYNC_AUTOMATIC_START_SHA"):
+        require(
+            source == automatic_source(repo),
+            "Release must use the oldest pending automatic source.",
+        )
+        return
+    for package, run in zip(PACKAGES, runs, strict=True):
+        prior_ci_history(
+            repo, package, run, python_records, typescript_records, synchronized_records
+        )
+
+
+def verify_record_order(
+    repo: str,
+    source: str,
+    python_records: list[dict[str, Any]],
+    typescript_records: list[dict[str, Any]],
+    synchronized_records: list[dict[str, Any]],
+    current: dict[str, Any] | None,
+) -> None:
+    for item in synchronized_records:
+        require(
+            all(
+                item["version"] != historical["version"]
+                for historical in [*python_records, *typescript_records]
+            ),
+            "Synchronized version conflicts with an independent release tag.",
+        )
+    if current is None:
+        for record in [*python_records, *typescript_records, *synchronized_records]:
+            comparison = github(f"repos/{repo}/compare/{record['source']}...{source}")
+            require(
+                isinstance(comparison, dict) and comparison.get("status") in {"ahead", "identical"},
+                "Release source is out of order or main history was rewritten.",
+            )
+
+
 def plan(repo: str, trigger: dict[str, Any]) -> dict[str, Any] | None:
     source = trigger["head_sha"]
+    automatic = trigger.get("automatic") is True
+    if automatic and not automatic_ci_ready(repo, source):
+        return None
     synchronized_records = records(repo)
     current = next((item for item in synchronized_records if item["source"] == source), None)
     require(
@@ -841,12 +1017,15 @@ def plan(repo: str, trigger: dict[str, Any]) -> dict[str, Any] | None:
     states = {
         package: ci_state(repo, package, run) for package, run in zip(packages, runs, strict=True)
     }
-    eligible = {package: state[0] for package, state in states.items()}
+    every_commit = automatic or (
+        bool(os.environ.get("SYNC_AUTOMATIC_START_SHA")) and trigger.get("recovery") is not True
+    )
+    eligible = {package: every_commit or state[0] for package, state in states.items()}
     if not any(eligible.values()):
         return None
     require(
         all(
-            executed or (package == "dotnet" and not eligible[package])
+            executed or (not every_commit and package == "dotnet" and not eligible[package])
             for package, (_, executed) in states.items()
         ),
         "Required SDK CI matrix checks must execute for a synchronized release.",
@@ -858,19 +1037,9 @@ def plan(repo: str, trigger: dict[str, Any]) -> dict[str, Any] | None:
     )
     python_records = python_release.records(repo)
     typescript_records = typescript_release.records(repo)
-    for item in synchronized_records:
-        if any(
-            item["version"] == historical["version"]
-            for historical in [*python_records, *typescript_records]
-        ):
-            raise ReleaseError("Synchronized version conflicts with an independent release tag.")
-    if current is None:
-        for history_record in [*python_records, *typescript_records, *synchronized_records]:
-            comparison = github(f"repos/{repo}/compare/{history_record['source']}...{source}")
-            require(
-                isinstance(comparison, dict) and comparison.get("status") in {"ahead", "identical"},
-                "Release source is out of order or main history was rewritten.",
-            )
+    verify_record_order(
+        repo, source, python_records, typescript_records, synchronized_records, current
+    )
     verify_history(python_records, typescript_records, synchronized_records, current)
     registry_inventory(
         python_records,
@@ -885,14 +1054,9 @@ def plan(repo: str, trigger: dict[str, Any]) -> dict[str, Any] | None:
         isinstance(boundary, dict) and boundary.get("status") in {"ahead", "identical"},
         "The synchronized release boundary is not an ancestor of the release source.",
     )
-    for package, run in zip(packages, runs, strict=True):
-        prior_ci_history(
-            repo,
-            package,
-            run,
-            python_records,
-            typescript_records,
-            synchronized_records,
+    if not automatic:
+        verify_prior_sources(
+            repo, source, runs, python_records, typescript_records, synchronized_records
         )
     current_versions = source_versions(repo, source)
     previous_versions = None
@@ -1192,7 +1356,7 @@ def create_github_release(repo: str, receipt: dict[str, Any]) -> None:
         "api.github.com", f"/repos/{repo}/releases/tags/{tag_name}", missing_ok=True
     )
     if existing is None:
-        actual = github(f"repos/{repo}/releases", expected | {"make_latest": "false"})
+        actual = github_tag_write(f"repos/{repo}/releases", expected | {"make_latest": "false"})
     else:
         actual = json.loads(existing)
     require(
@@ -1320,6 +1484,12 @@ def verify_command(
 
 
 def plan_command(repo: str, trigger: dict[str, Any]) -> None:
+    if trigger.get("automatic") is True:
+        source = automatic_source(repo)
+        if source is None:
+            output({"release": "false"})
+            return
+        trigger = {"head_sha": source, "automatic": True}
     recovery_receipt = None
     if trigger.get("recovery") is True:
         directory = Path(sys.argv[2])
@@ -1348,7 +1518,7 @@ def plan_command(repo: str, trigger: dict[str, Any]) -> None:
     else:
         artifact_run = int(os.environ["GITHUB_RUN_ID"])
         artifact = artifact_name(
-            trigger["head_sha"], artifact_run, int(os.environ["GITHUB_RUN_ATTEMPT"])
+            chosen["source"], artifact_run, int(os.environ["GITHUB_RUN_ATTEMPT"])
         )
     output(
         {
@@ -1372,6 +1542,17 @@ def plan_command(repo: str, trigger: dict[str, Any]) -> None:
     )
 
 
+def planned_trigger(trigger: dict[str, Any]) -> dict[str, Any]:
+    if trigger.get("automatic") is not True:
+        return trigger
+    source = os.environ.get("RELEASE_SOURCE", "")
+    require(
+        bool(re.fullmatch(r"[a-f0-9]{40}", source)),
+        "Automatic jobs require the planned full source SHA.",
+    )
+    return {"head_sha": source, "automatic": True}
+
+
 def main() -> None:
     command = sys.argv[1]
     if command == "manifest":
@@ -1381,6 +1562,7 @@ def main() -> None:
     if command == "plan":
         plan_command(repo, trigger)
         return
+    trigger = planned_trigger(trigger)
     directory = Path(sys.argv[2])
     receipt = read_receipt(directory)
     if trigger.get("recovery") is True:

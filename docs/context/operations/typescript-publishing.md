@@ -9,6 +9,12 @@ Every new release publishes Python, TypeScript, and
 .NET at the same version; never publish one package independently.
 TypeScript CI also runs for merge queue entries and compares the merge group's
 base and head commits to select checks.
+Every main push runs the full Node matrix, including documentation-only
+changes. Multi-commit pushes test each first-parent main source separately.
+After activation, the release scanner processes these sources oldest first
+and uses a 15-minute schedule to catch up on missed CI notifications. See
+[every-commit activation](python-publishing.md#enable-every-commit-releases)
+before enabling the publishing flags.
 
 ## Before enabling
 
@@ -69,9 +75,10 @@ including by contacting GitHub if needed. If that cannot be established, stop.
 If confirmed, set the repository variable `NPM_CONFIRMED_ABSENT_ATTEMPTS` to
 the comma-separated exact attempt tag names for this version, with no spaces,
 and rerun the original release only if it uses the current safeguards.
-For a release run using an older workflow, rerun a successful SDK CI run
-for its original main-push source instead; this triggers the current
-synchronized workflow and reuses the reserved receipt and artifacts.
+For a release run using an older workflow, dispatch the current synchronized
+workflow manually with its original source SHA. For the special 0.1.7 receipt,
+also select the explicit recovery option. The workflow reuses the reserved
+receipt and artifacts.
 Each new attempt creates a new tag and needs its own confirmation if it
 is also uncertain. Clear the variable after the release is verified.
 Never move or delete attempt tags. This procedure does not enable
@@ -80,15 +87,16 @@ publishing or change the original release receipt.
 For a schema-1 release, older workflow runs did not record npm attempts. Also
 include `synchronized-npm-legacy-v<VERSION>-<SOURCE_SHA>` in the variable after
 confirming that no older run uploaded the version. Instead of rerunning the
-original release workflow, rerun a successful main-push SDK CI run for the
-original source. It triggers the current synchronized workflow, which reuses
+original release workflow, dispatch the current synchronized workflow with the
+original source SHA. It reuses
 the existing receipt and original artifacts. Keep the legacy publishing
 variables disabled as described in the Python publishing guide; otherwise an
 old workflow can run without creating an attempt tag.
 
-If an earlier CI run or release is still in progress, wait for it to finish,
-then rerun the later synchronized release. Process waiting releases in commit
-order; do not create or move tags manually.
+If an earlier CI run or release is still in progress, wait for it to finish.
+The automatic scanner keeps the oldest source pending and catches up after
+its checks and release succeed. A failed earlier CI or partial upload blocks
+later releases until reconciled; do not create or move tags manually.
 
 See [Python publishing](python-publishing.md) for PyPI setup and recovery.
 See [NuGet publishing](dotnet-publishing.md) for .NET package access and verification.

@@ -18,6 +18,8 @@ PYTHON_RELEASE_INPUTS = {
 }
 
 SYNCHRONIZATION_INPUTS = {
+    ".github/scripts/ci_sources.py",
+    ".github/scripts/test_ci_sources.py",
     ".github/workflows/synchronized-publish.yml",
     ".github/scripts/release_changes.py",
     ".github/scripts/synchronized_release.py",

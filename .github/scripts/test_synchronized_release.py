@@ -79,6 +79,237 @@ class SynchronizedReleaseTests(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
+    def test_automatic_history_uses_first_parent_order_and_requires_explicit_boundary(self) -> None:
+        boundary = "c" * 40
+        commits = {
+            "main": {"sha": OTHER, "parents": [{"sha": SOURCE}, {"sha": "d" * 40}]},
+            SOURCE: {"sha": SOURCE, "parents": [{"sha": boundary}]},
+            boundary: {"sha": boundary, "parents": []},
+        }
+        with (
+            patch.dict(os.environ, {"SYNC_AUTOMATIC_START_SHA": boundary}),
+            patch.object(
+                release, "github", side_effect=lambda path: commits[path.rsplit("/", 1)[1]]
+            ),
+        ):
+            self.assertEqual(release.automatic_commits("owner/repo"), [SOURCE, OTHER])
+            with (
+                patch.dict(os.environ, {"SYNC_AUTOMATIC_START_SHA": "d" * 40}),
+                self.assertRaisesRegex(release.ReleaseError, "first-parent"),
+            ):
+                release.automatic_commits("owner/repo")
+        for value in ("", "main", "abc", "--all"):
+            with (
+                patch.dict(os.environ, {"SYNC_AUTOMATIC_START_SHA": value}),
+                patch.object(release, "github") as github,
+                self.assertRaises(release.ReleaseError),
+            ):
+                release.automatic_commits("owner/repo")
+            github.assert_not_called()
+
+    def test_schedule_and_downstream_jobs_require_main_and_the_planned_source(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            event = Path(root) / "event.json"
+            event.write_text("{}", encoding="utf-8")
+            with patch.dict(
+                os.environ,
+                {
+                    "GITHUB_REPOSITORY": "owner/repo",
+                    "GITHUB_EVENT_PATH": str(event),
+                    "GITHUB_EVENT_NAME": "schedule",
+                    "GITHUB_REF": "refs/heads/main",
+                    "RELEASE_SOURCE": SOURCE,
+                },
+            ):
+                repo, trigger = release.trigger_context()
+                self.assertEqual(repo, "owner/repo")
+                self.assertEqual(trigger, {"automatic": True})
+                self.assertEqual(
+                    release.planned_trigger(trigger), {"head_sha": SOURCE, "automatic": True}
+                )
+                with (
+                    patch.dict(os.environ, {"RELEASE_SOURCE": ""}),
+                    self.assertRaises(release.ReleaseError),
+                ):
+                    release.planned_trigger(trigger)
+                with (
+                    patch.dict(os.environ, {"GITHUB_REF": "refs/heads/feature"}),
+                    self.assertRaises(release.ReleaseError),
+                ):
+                    release.trigger_context()
+
+    def test_completion_requires_a_public_release_for_the_exact_tag(self) -> None:
+        receipt = synced_receipt()
+        published = {
+            "tag_name": "synchronized-v0.1.1",
+            "draft": False,
+            "prerelease": False,
+            "published_at": "2026-12-21T16:51:47Z",
+        }
+        with patch.object(release.python_release, "https_json", return_value=None) as request:
+            self.assertFalse(release.completed_release("owner/repo", receipt))
+            request.return_value = json.dumps(published)
+            self.assertTrue(release.completed_release("owner/repo", receipt))
+            for changes in ({"draft": True}, {"published_at": None}, {"tag_name": "other"}):
+                request.return_value = json.dumps(published | changes)
+                with self.assertRaises(release.ReleaseError):
+                    release.completed_release("owner/repo", receipt)
+
+    def test_automatic_queue_drains_in_order_despite_duplicate_or_reordered_events(self) -> None:
+        history: list[dict[str, Any]] = []
+        complete: set[str] = set()
+        with (
+            patch.object(release, "records", return_value=history),
+            patch.object(release.python_release, "records", return_value=[]),
+            patch.object(release.typescript_release, "records", return_value=[]),
+            patch.object(release, "verify_history") as verify,
+            patch.object(release, "automatic_commits", return_value=[SOURCE, OTHER]),
+            patch.object(
+                release,
+                "completed_release",
+                side_effect=lambda _repo, item: item["source"] in complete,
+            ),
+        ):
+            self.assertEqual(release.automatic_source("owner/repo"), SOURCE)
+            self.assertEqual(release.automatic_source("owner/repo"), SOURCE)
+            history.append(synced_receipt("0.1.8"))
+            # A reserved tag is not a completed release.
+            self.assertEqual(release.automatic_source("owner/repo"), SOURCE)
+            complete.add(SOURCE)
+            self.assertEqual(release.automatic_source("owner/repo"), OTHER)
+            history.append(synced_receipt("0.1.9", OTHER))
+            complete.add(OTHER)
+            self.assertIsNone(release.automatic_source("owner/repo"))
+            verify.side_effect = release.ReleaseError("An earlier release is incomplete.")
+            with self.assertRaisesRegex(release.ReleaseError, "incomplete"):
+                release.automatic_source("owner/repo")
+
+    def test_automatic_queue_rejects_missing_earlier_commit_and_unfinished_baseline(self) -> None:
+        receipt = synced_receipt("0.1.8", OTHER)
+        with (
+            patch.object(release, "records", return_value=[receipt]),
+            patch.object(release.python_release, "records", return_value=[]),
+            patch.object(release.typescript_release, "records", return_value=[]),
+            patch.object(release, "verify_history"),
+            patch.object(release, "automatic_commits", return_value=[SOURCE, OTHER]) as commits,
+            patch.object(release, "completed_release", return_value=True) as complete,
+        ):
+            with self.assertRaisesRegex(release.ReleaseError, "skipped an earlier"):
+                release.automatic_source("owner/repo")
+            commits.return_value = [SOURCE]
+            complete.return_value = False
+            with self.assertRaisesRegex(release.ReleaseError, "unfinished"):
+                release.automatic_source("owner/repo")
+
+    def test_automatic_documentation_commit_releases_all_sdks_only_after_real_ci(self) -> None:
+        runs = tuple({"id": index, "run_attempt": 2} for index in (100, 200, 300))
+        with (
+            patch.object(release, "automatic_ci_ready", return_value=True),
+            patch.object(release, "records", return_value=[]),
+            patch.object(release, "paired_ci_runs", return_value=runs),
+            patch.object(release, "ci_state", return_value=(False, True)) as state,
+            patch.object(release, "github", return_value={"status": "ahead"}),
+            patch.object(release.python_release, "records", return_value=[]),
+            patch.object(release.typescript_release, "records", return_value=[]),
+            patch.object(release, "verify_history"),
+            patch.object(release, "registry_inventory"),
+            patch.object(
+                release, "source_versions", return_value=dict.fromkeys(release.PACKAGES, "0.1.0")
+            ),
+        ):
+            chosen = release.plan("owner/repo", {"head_sha": SOURCE, "automatic": True})
+            self.assertIsNotNone(chosen)
+            assert chosen is not None
+            self.assertEqual(set(chosen["packages"]), set(release.PACKAGES))
+            self.assertEqual(chosen["source"], SOURCE)
+            state.return_value = (False, False)
+            with self.assertRaisesRegex(release.ReleaseError, "must execute"):
+                release.plan("owner/repo", {"head_sha": SOURCE, "automatic": True})
+
+    def test_automatic_pending_or_failed_ci_cannot_advance_to_later_success(self) -> None:
+        with (
+            patch.object(release, "automatic_source", return_value=SOURCE),
+            patch.object(release, "latest_ci_run", return_value=None),
+            patch.object(release, "records") as records,
+        ):
+            self.assertIsNone(release.plan("owner/repo", {"head_sha": SOURCE, "automatic": True}))
+            records.assert_not_called()
+            with self.assertRaisesRegex(release.ReleaseError, "no longer next"):
+                release.plan("owner/repo", {"head_sha": OTHER, "automatic": True})
+        with (
+            patch.object(release, "automatic_ci_ready", return_value=True),
+            patch.object(release, "records", return_value=[]),
+            patch.object(
+                release, "paired_ci_runs", side_effect=release.ReleaseError("CI did not pass.")
+            ),
+            patch.object(release, "plan_packages") as assign,
+            self.assertRaisesRegex(release.ReleaseError, "did not pass"),
+        ):
+            release.plan("owner/repo", {"head_sha": SOURCE, "automatic": True})
+        assign.assert_not_called()
+
+    def test_automatic_plan_uses_selected_source_not_the_waking_event(self) -> None:
+        receipt = synced_receipt("0.1.8")
+        with (
+            patch.object(release, "automatic_source", return_value=SOURCE) as select,
+            patch.object(release, "plan", return_value=receipt) as plan,
+            patch.object(release, "output") as output,
+        ):
+            release.plan_command("owner/repo", {"head_sha": OTHER, "automatic": True})
+            plan.assert_called_once_with("owner/repo", {"head_sha": SOURCE, "automatic": True})
+            self.assertEqual(output.call_args.args[0]["source"], SOURCE)
+            select.return_value = None
+            plan.reset_mock()
+            release.plan_command("owner/repo", {"head_sha": OTHER, "automatic": True})
+            plan.assert_not_called()
+            self.assertEqual(output.call_args.args[0], {"release": "false"})
+
+    def test_multi_commit_ci_discovery_requires_a_source_specific_job(self) -> None:
+        path, job_name, marker = release.WORKFLOWS["python"]
+        run = {
+            "id": 100,
+            "run_number": 10,
+            "run_attempt": 2,
+            "head_sha": OTHER,
+            "path": path,
+            "event": "push",
+            "head_branch": "main",
+            "head_repository": {"full_name": "owner/repo"},
+            "status": "completed",
+            "conclusion": "success",
+        }
+        aggregate = {
+            "name": job_name,
+            "status": "completed",
+            "conclusion": "success",
+            "head_sha": OTHER,
+            "run_id": 100,
+            "run_attempt": 2,
+        }
+        source_check = aggregate | {
+            "name": f"Python source {SOURCE}",
+            "steps": [
+                {"name": marker, "status": "completed", "conclusion": "success"},
+                {
+                    "name": "Python matrix checks executed",
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+            ],
+        }
+        with (
+            patch.object(release, "list_ci_runs", side_effect=[[], [run]]),
+            patch.object(release.python_release, "pages", return_value=[aggregate, source_check]),
+        ):
+            selected = release.latest_ci_run("owner/repo", "python", SOURCE, {}, all_commits=True)
+            assert selected is not None
+            self.assertEqual(selected["head_sha"], OTHER)
+            self.assertEqual(selected["tested_source"], SOURCE)
+            self.assertEqual(release.ci_state("owner/repo", "python", selected), (True, True))
+            source_check["run_attempt"] = 1
+            with self.assertRaisesRegex(release.ReleaseError, "tested CI attempt"):
+                release.ci_state("owner/repo", "python", selected)
+
     def test_legacy_receipt_keeps_exact_two_package_inventory_and_artifacts(self) -> None:
         receipt = synced_receipt(legacy=True)
         release.validate_receipt(receipt)
@@ -272,6 +503,8 @@ class SynchronizedReleaseTests(unittest.TestCase):
                     "(github.event_name == 'workflow_dispatch' && inputs.recover_0_1_7))",
                     "((github.event_name == 'workflow_dispatch' && "
                     "github.ref == 'refs/heads/main') || "
+                    "(github.event_name == 'schedule' && "
+                    "vars.SYNC_AUTOMATIC_PUBLISH_ENABLED == 'true') || "
                     "(github.event_name == 'workflow_run' && "
                     "vars.SYNC_AUTOMATIC_PUBLISH_ENABLED == 'true' && "
                     "github.event.workflow_run.conclusion == 'success' && "
@@ -594,7 +827,7 @@ class SynchronizedReleaseTests(unittest.TestCase):
         self.assertIn("permission-contents: write", reserve)
         self.assertIn("permission-workflows: write", reserve)
         self.assertIn("RELEASE_APP_TOKEN: ${{ steps.recovery-token.outputs.token }}", reserve)
-        self.assertEqual(workflow.count("actions/create-github-app-token@"), 1)
+        self.assertEqual(workflow.count("actions/create-github-app-token@"), 3)
 
     def test_recovery_requires_both_remote_packages_to_match(self) -> None:
         receipt = synced_receipt("0.1.7", release.SYNC_RELEASE_START)
@@ -710,7 +943,9 @@ class SynchronizedReleaseTests(unittest.TestCase):
                 ),
                 patch.object(release, "github", return_value=run) as github,
             ):
-                self.assertEqual(release.trigger_context(), ("owner/repo", run))
+                self.assertEqual(
+                    release.trigger_context(), ("owner/repo", run | {"automatic": True})
+                )
                 github.return_value = run | {"run_attempt": 2}
                 with self.assertRaisesRegex(release.ReleaseError, "live CI run"):
                     release.trigger_context()
