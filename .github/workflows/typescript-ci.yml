@@ -16,6 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      sources: ${{ steps.changes.outputs.sources }}
       checks: ${{ steps.changes.outputs.checks }}
       release: ${{ steps.changes.outputs.release }}
     steps:
@@ -38,20 +39,23 @@ jobs:
           fi
           git diff --name-only --no-renames -z "$BASE_SHA" "$HEAD_SHA" -- |
             python3 .github/scripts/typescript_changes.py
+          python3 .github/scripts/ci_sources.py
 
   checks:
-    name: Node ${{ matrix.node }}
+    name: Node ${{ matrix.node }} ${{ matrix.source }}
     needs: changes
-    if: needs.changes.outputs.checks == 'true'
+    if: github.event_name == 'push' || needs.changes.outputs.checks == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
+        source: ${{ fromJSON(needs.changes.outputs.sources) }}
         node: ["22", "24", "26"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ matrix.source }}
           persist-credentials: false
       - uses: pnpm/action-setup@c336a2788d9774dccfdeb4823a5058ccc9f07453 # v4.3.0
         with:
@@ -69,17 +73,20 @@ jobs:
       - run: pnpm --dir typescript build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: typescript-coverage-${{ matrix.node }}
+          name: typescript-coverage-${{ matrix.node }}-${{ matrix.source }}
           path: typescript/coverage
           if-no-files-found: error
           retention-days: 14
       - run: python3 -m unittest discover -s .github/scripts -p "test_typescript_*.py"
       - run: python3 -m unittest discover -s .github/scripts -p "test_synchronized_release.py"
 
-  checks-complete:
-    name: TypeScript checks
+  source-checks:
+    name: TypeScript source ${{ matrix.source }}
     needs: [changes, checks]
     if: always()
+    strategy:
+      matrix:
+        source: ${{ fromJSON(needs.changes.outputs.sources || '["unavailable"]') }}
     runs-on: ubuntu-latest
     steps:
       - name: Require every supported Node version
@@ -89,15 +96,25 @@ jobs:
           RESULT: ${{ needs.checks.result }}
         run: |
           test "$CHANGES_RESULT" = "success"
-          if [ "$TYPESCRIPT_CHANGED" = "false" ]; then
+          test "$TYPESCRIPT_CHANGED" = "true" || test "$TYPESCRIPT_CHANGED" = "false"
+          if [ "$GITHUB_EVENT_NAME" != "push" ] && [ "$TYPESCRIPT_CHANGED" = "false" ]; then
             test "$RESULT" = "skipped"
           else
-            test "$TYPESCRIPT_CHANGED" = "true"
             test "$RESULT" = "success"
           fi
       - name: TypeScript release eligible
-        if: needs.changes.outputs.release == 'true'
+        if: github.event_name == 'push' || needs.changes.outputs.release == 'true'
         run: echo "TypeScript build inputs changed and every supported Node version passed."
       - name: TypeScript matrix checks executed
         if: needs.checks.result == 'success'
         run: echo "Every supported Node version executed successfully."
+
+  checks-complete:
+    name: TypeScript checks
+    needs: source-checks
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULT: ${{ needs.source-checks.result }}
+        run: test "$RESULT" = "success"

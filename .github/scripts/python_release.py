@@ -344,6 +344,18 @@ def ci_requires_release(repo: str, run: dict[str, Any]) -> bool:
         and check["conclusion"] == "success",
         "Required Python check does not match the successful tested CI attempt.",
     )
+    source_checks = [job for job in jobs if job["name"] == f"Python source {run['head_sha']}"]
+    if source_checks:
+        require(len(source_checks) == 1, "CI must have exactly one source-specific Python check.")
+        check = source_checks[0]
+        require(
+            check["head_sha"] == run["head_sha"]
+            and check["run_id"] == run["id"]
+            and check["run_attempt"] == attempt
+            and check["status"] == "completed"
+            and check["conclusion"] == "success",
+            "Source-specific Python check does not match the successful tested CI attempt.",
+        )
     markers = [step for step in check["steps"] if step["name"] == "Python release eligible"]
     # Older CI ran Python unconditionally and has no path-eligibility marker.
     if not markers:

@@ -16,6 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      sources: ${{ steps.changes.outputs.sources }}
       python: ${{ steps.changes.outputs.python }}
       release: ${{ steps.changes.outputs.release }}
     steps:
@@ -38,20 +39,23 @@ jobs:
           fi
           git diff --name-only --no-renames -z "$BASE_SHA" "$HEAD_SHA" -- |
             python3 .github/scripts/python_changes.py
+          python3 .github/scripts/ci_sources.py
 
   checks:
-    name: Python ${{ matrix.python-version }}
+    name: Python ${{ matrix.python-version }} ${{ matrix.source }}
     needs: changes
-    if: needs.changes.outputs.python == 'true'
+    if: github.event_name == 'push' || needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
+        source: ${{ fromJSON(needs.changes.outputs.sources) }}
         python-version: ["3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ matrix.source }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -71,7 +75,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: python-coverage-${{ matrix.python-version }}
+          name: python-coverage-${{ matrix.python-version }}-${{ matrix.source }}
           path: python/coverage.xml
           if-no-files-found: error
           retention-days: 14
@@ -84,10 +88,13 @@ jobs:
       - name: Build package
         run: uv build --directory python
 
-  checks-complete:
-    name: Python checks
+  source-checks:
+    name: Python source ${{ matrix.source }}
     needs: [changes, checks]
     if: always()
+    strategy:
+      matrix:
+        source: ${{ fromJSON(needs.changes.outputs.sources || '["unavailable"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -98,15 +105,25 @@ jobs:
           RESULT: ${{ needs.checks.result }}
         run: |
           test "$CHANGES_RESULT" = "success"
-          if [ "$PYTHON_CHANGED" = "false" ]; then
+          test "$PYTHON_CHANGED" = "true" || test "$PYTHON_CHANGED" = "false"
+          if [ "$GITHUB_EVENT_NAME" != "push" ] && [ "$PYTHON_CHANGED" = "false" ]; then
             test "$RESULT" = "skipped"
           else
-            test "$PYTHON_CHANGED" = "true"
             test "$RESULT" = "success"
           fi
       - name: Python release eligible
-        if: needs.changes.outputs.release == 'true'
+        if: github.event_name == 'push' || needs.changes.outputs.release == 'true'
         run: echo "Python build inputs changed and every supported version passed."
       - name: Python matrix checks executed
         if: needs.checks.result == 'success'
         run: echo "Every supported Python version executed successfully."
+
+  checks-complete:
+    name: Python checks
+    needs: source-checks
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULT: ${{ needs.source-checks.result }}
+        run: test "$RESULT" = "success"

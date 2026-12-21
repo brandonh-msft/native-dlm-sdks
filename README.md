@@ -9,7 +9,7 @@ This repository houses language SDKs.
 | TypeScript / Node 22+ | `@brandonh-msft/native-dlm` | [Usage and API](typescript/README.md) | [![TypeScript CI](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/typescript-ci.yml/badge.svg?branch=main)](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/typescript-ci.yml?query=branch%3Amain) |
 | .NET 10 | `NativeDlm` | [Usage and API](dotnet/README.md) | [![.NET CI](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/dotnet-ci.yml/badge.svg?branch=main)](https://github.com/brandonh-msft/native-dlm-sdks/actions/workflows/dotnet-ci.yml?query=branch%3Amain) |
 
-The TypeScript and .NET packages are not yet published to GitHub Packages.
+TypeScript and .NET packages are available from GitHub Packages.
 
 Choices carry both a key and a description. Each call supplies the state to
 evaluate, and selection returns the original matching choice object rather
@@ -61,7 +61,9 @@ dotnet test NativeDlm.slnx -p:CollectCoverage=true -p:CoverletOutputFormat=cober
 dotnet pack src\NativeDlm\NativeDlm.csproj -c Release
 ```
 
-All three SDKs release together at the same version. Python uses PyPI;
+All three SDKs release together at the same version. After automatic release
+activation, every main commit, including documentation changes, waits for all
+three SDK CIs before publishing. Python uses PyPI;
 TypeScript and .NET use GitHub Packages. Publishing remains disabled until
 all release flags and registry settings are configured. See the
 [PyPI setup](docs/context/operations/python-publishing.md) and

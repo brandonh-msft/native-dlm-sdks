@@ -15,16 +15,20 @@ and registry setup.
 
 `.NET CI` uses only the .NET 10 SDK. A cheap change-detection job and the stable
 `.NET checks` aggregate run on main pushes, pull requests, and merge-queue
-checks. The build, tests, coverage upload, and pack run only for `dotnet/**`,
-shared formatting/license inputs, and .NET or synchronization helpers.
-Python-only, TypeScript-only, and root documentation changes do not start a
-.NET build in that workflow.
+checks. Every main push runs the build, tests, coverage upload, and pack,
+including documentation-only changes. Multi-commit pushes test each
+first-parent main source separately. PRs and merge groups run those checks
+only for `dotnet/**`, shared formatting/license inputs, and .NET or
+synchronization helpers.
 Changed .NET inputs cannot pass with skipped or failed tests.
 
 A synchronized release requires the same-source CI aggregates for all three
 SDKs. The release build always builds and tests all SDKs before recording
 artifacts, even when only one language changed. .NET line coverage must reach
-80%. Packing verifies the `NativeDlm` identity, assigned version, `net10.0`
+80%. After automatic activation, the release scanner processes main sources
+oldest first and catches up on a 15-minute schedule. See
+[every-commit activation and recovery](python-publishing.md#enable-every-commit-releases).
+Packing verifies the `NativeDlm` identity, assigned version, `net10.0`
 library and XML documentation, and absence of runtime package dependencies.
 
 ## Registry setup before a future authorized release

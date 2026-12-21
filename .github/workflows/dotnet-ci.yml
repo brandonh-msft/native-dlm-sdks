@@ -16,6 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      sources: ${{ steps.changes.outputs.sources }}
       checks: ${{ steps.changes.outputs.checks }}
       release: ${{ steps.changes.outputs.release }}
     steps:
@@ -38,16 +39,22 @@ jobs:
           fi
           git diff --name-only --no-renames -z "$BASE_SHA" "$HEAD_SHA" -- |
             python3 .github/scripts/dotnet_changes.py
+          python3 .github/scripts/ci_sources.py
 
   checks:
-    name: .NET 10
+    name: .NET 10 ${{ matrix.source }}
     needs: changes
-    if: needs.changes.outputs.checks == 'true'
+    if: github.event_name == 'push' || needs.changes.outputs.checks == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        source: ${{ fromJSON(needs.changes.outputs.sources) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ matrix.source }}
           persist-credentials: false
       - uses: actions/setup-dotnet@d4c94342e560b34958eacfc5d055d21461ed1c5d # v5.0.0
         with:
@@ -60,7 +67,7 @@ jobs:
       - name: Upload coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dotnet-coverage
+          name: dotnet-coverage-${{ matrix.source }}
           path: dotnet/tests/NativeDlm.Tests/coverage.cobertura.xml
           if-no-files-found: error
           retention-days: 14
@@ -72,10 +79,13 @@ jobs:
       - name: Test offline version planning
         run: python3 -m unittest discover -s .github/scripts -p test_dotnet_release_plan.py
 
-  checks-complete:
-    name: .NET checks
+  source-checks:
+    name: .NET source ${{ matrix.source }}
     needs: [changes, checks]
     if: always()
+    strategy:
+      matrix:
+        source: ${{ fromJSON(needs.changes.outputs.sources || '["unavailable"]') }}
     runs-on: ubuntu-latest
     steps:
       - name: Require .NET 10 checks when inputs change
@@ -85,15 +95,25 @@ jobs:
           RESULT: ${{ needs.checks.result }}
         run: |
           test "$CHANGES_RESULT" = "success"
-          if [ "$DOTNET_CHANGED" = "false" ]; then
+          test "$DOTNET_CHANGED" = "true" || test "$DOTNET_CHANGED" = "false"
+          if [ "$GITHUB_EVENT_NAME" != "push" ] && [ "$DOTNET_CHANGED" = "false" ]; then
             test "$RESULT" = "skipped"
           else
-            test "$DOTNET_CHANGED" = "true"
             test "$RESULT" = "success"
           fi
       - name: .NET release eligible
-        if: needs.changes.outputs.release == 'true'
+        if: github.event_name == 'push' || needs.changes.outputs.release == 'true'
         run: echo ".NET build inputs changed and .NET 10 checks passed."
       - name: .NET matrix checks executed
         if: needs.checks.result == 'success'
         run: echo ".NET 10 checks executed successfully."
+
+  checks-complete:
+    name: .NET checks
+    needs: source-checks
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULT: ${{ needs.source-checks.result }}
+        run: test "$RESULT" = "success"

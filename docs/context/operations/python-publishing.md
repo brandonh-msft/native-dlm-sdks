@@ -7,7 +7,9 @@
 The GitHub repository is
 [`brandonh-msft/native-dlm-sdks`](https://github.com/brandonh-msft/native-dlm-sdks).
 The PyPI distribution is `native-dlm`; Python imports use `native_dlm`.
-TypeScript and .NET target GitHub Packages and are not published yet.
+TypeScript and .NET target GitHub Packages. All three packages have a recovered
+0.1.7 release and a public GitHub Release record. Publishing flags remain off
+until the every-commit workflow is integrated and its activation checks pass.
 Every new release assigns the same version to all three packages.
 
 ## What runs
@@ -15,18 +17,19 @@ Every new release assigns the same version to all three packages.
 `python-ci.yml`, named **Python CI**, runs on every PR targeting `main` and every
 push to `main`. It also supports merge queues. Its stable job name is
 **Python checks**. A small change-detection job reads the complete Git diff.
-Only relevant changes start the Python 3.13, 3.14 and 3.15 matrix. Each runs
+Every main push starts the Python 3.13, 3.14 and 3.15 matrix, including
+documentation-only changes. PRs and merge groups still use change detection. Each runs
 Ruff lint/format, strict Pyright, offline tests with the Azure extra,
 release-helper tests, and a package build.
 
-| Changed path | Python checks and release eligibility |
+| Changed path on a PR or merge group | Python checks |
 |---|---|
 | `python/**` | Required: SDK, tests, package metadata, lockfile, Python version, license and packaged README |
 | `typescript/**`, `dotnet/**` and their build helpers | Required: Python and TypeScript matrices run for synchronized release validation |
 | `.github/workflows/python-ci.yml`, `.github/workflows/synchronized-publish.yml` | Required: Python validation and publishing behavior |
 | `.github/scripts/python_changes.py`, `python_release.py`, their `test_python_*.py` files, `ruff.toml`, `pyrightconfig.json` | Required: Python change detection and release tooling |
 | Root `.editorconfig`, `.gitignore`, `LICENSE` | Required: shared formatting, build inventory and licensing inputs |
-| Root `README.md`, `docs/**` and unrelated workflows | Skipped unless the same change also touches a relevant path |
+| Root `README.md`, `docs/**` and unrelated workflows | Matrix skipped unless the same change also touches a relevant path; main pushes always run it |
 
 `python/README.md` is deliberately included: it becomes the package description.
 PRs compare the merge base with the PR head, main pushes compare the complete
@@ -41,14 +44,25 @@ outputs, canceled jobs and failed Python checks cannot produce a passing gate.
 There are no paid inference calls, credentials or PR publishing.
 The checkout and uv caches do not persist credentials or PR-supplied caches.
 
-`synchronized-publish.yml` can run after any SDK's CI completes when
+On a multi-commit main push, `ci_sources.py` lists every first-parent commit
+between the push's before and after SHAs, oldest first. All three language
+workflows check out and test each listed source separately. Coverage artifact
+names include the source SHA. Each workflow keeps its stable required aggregate
+and adds a source-specific aggregate that the release helper verifies.
+All checks in the push must pass before any source in that push can release.
+Pushes with more than 80 main commits fail explicitly instead of exceeding
+GitHub's matrix limit or testing only the newest commit.
+
+`synchronized-publish.yml` wakes after any SDK's CI completes when
 `SYNC_AUTOMATIC_PUBLISH_ENABLED` is `true`. It can also run manually from
-`main` with a full lowercase source SHA. Both paths require the
-three aggregate CI checks for the same main-push commit and verify their
-exact attempts. Python and TypeScript matrices must execute; .NET CI must
-execute when .NET or shared release inputs change. The release build always
+`main` with a full lowercase source SHA. A 15-minute schedule catches up when
+workflow events are delayed, replaced in the concurrency queue, or missed.
+Automatic runs find the oldest unfinished main commit after
+`SYNC_AUTOMATIC_START_SHA`; the waking event does not choose the package source.
+All three source-specific CI aggregates must pass for that exact commit and
+attempt, and every language matrix must execute. The release build always
 revalidates all three SDKs, including .NET 10 tests and coverage, before
-packing at one version. Unrelated pushes do not publish. Trusted scripts,
+packing at one version. Documentation-only main commits also publish. Trusted scripts,
 not executable artifacts from CI, drive the release.
 
 Publishing requires `SYNC_PYPI_PUBLISH_ENABLED`, `SYNC_NPM_PUBLISH_ENABLED`,
@@ -67,6 +81,49 @@ Set `SYNC_RECOVERY_ONLY` to `true` before enabling the publishing flags for
 separate `SYNC_AUTOMATIC_PUBLISH_ENABLED` opt-in, which defaults to off.
 For normal automatic releases, set that opt-in to `true` and leave
 `SYNC_RECOVERY_ONLY` unset or false.
+
+## Enable every-commit releases
+
+Keep all publishing flags false until this workflow change is reviewed and
+integrated through a protected PR. Do not push directly to main or bypass its
+required checks. The user has authorized activation after integration and
+release-history verification, not publishing from an unmerged worktree.
+
+1. Verify the 0.1.7 tag receipt, all three registry packages and their hashes,
+   and the public `synchronized-v0.1.7` GitHub Release. Its title, source and
+   body must match the receipt-derived metadata used by the finalization
+   helper, not just its tag. Resolve any partial or
+   uncertain upload first. No older release run may be active or queued.
+2. Verify the integrated commit's Python, TypeScript and .NET push CI runs.
+   Each must contain a successful source-specific aggregate for that SHA.
+   Confirm the App settings below and the `pypi`, `npm`, and `nuget`
+   environments permit main deployments without an approval wait when
+   unattended publishing is intended.
+3. Set `SYNC_AUTOMATIC_START_SHA` to the full first-parent SHA immediately
+   before the integrated workflow commit. This boundary is excluded; the
+   integration commit and every later first-parent main commit are included.
+   Review that exact boundary before setting it. Do not point it at the old
+   0.1.7 source: that would request releases for the historical recovery work.
+4. Keep `PYPI_PUBLISH_ENABLED` and `NPM_PUBLISH_ENABLED` unset or false. Keep
+   `SYNC_RECOVERY_ONLY` false. Enable `SYNC_PYPI_PUBLISH_ENABLED`,
+   `SYNC_NPM_PUBLISH_ENABLED`, and `SYNC_NUGET_PUBLISH_ENABLED`, then enable
+   `SYNC_AUTOMATIC_PUBLISH_ENABLED` last. Read back every setting.
+5. Monitor the next release run, or wait for the catch-up schedule. Verify
+   its selected source, all three package versions and hashes, and the final
+   GitHub Release. Enabled settings alone do not prove that publishing completed.
+
+Read-only review on December 21, 2026 confirmed that the recovered 0.1.7
+packages match their receipt, but its manually created GitHub Release has
+different title, source and body metadata. Automatic activation must remain
+off until an authorized operator reconciles that public record with
+`github_release_metadata()` in the release helper. This change does not edit
+that record, move its tag, rebuild its artifacts or republish its packages.
+
+The boundary must remain on main's first-parent history. The scanner fails
+after 1000 commits rather than truncating the inventory. Before reaching that
+limit, review that every earlier source has a complete release, then advance
+the boundary to a completed release source. Never advance it over untested,
+failed, or unfinished work.
 
 ## Dependency and interpreter policy
 
@@ -214,8 +271,9 @@ checks the run, jobs, artifact ID and digest, receipt hash, package hashes,
 original CI attempts, release order, registry inventory and tag state. It
 requires the existing npm and NuGet packages to match the receipt before any
 upload, and it never uploads either package during recovery. It does not replace
-the source or relax tag protections. The App credential is used only for
-reservation; it is not used to publish packages. GitHub revokes each installation
+the source or relax tag protections. The App credential is used for tag reservation, npm upload-attempt tags and
+GitHub Release creation, including when a tested source predates a workflow
+change. It is not used to upload packages. GitHub revokes each installation
 token when its job ends.
 The original reserved 0.1.7 release always requires the explicit recovery
 option, even after recovery-only mode is cleared.
@@ -252,13 +310,43 @@ Before recovery, an owner must:
 
 The App permissions may not fix the 403 if another policy caused it. A
 failure remains a blocker; do not broaden permissions or bypass protection.
-The normal release path does not use this recovery credential.
+The normal release path uses the same narrowly scoped App for those metadata
+writes. Registry reads and package uploads still use the workflow token or
+PyPI OIDC.
 
-The entire release workflow is serialized using GitHub's `queue: max`.
-GitHub retains up to 100 pending runs; overflow runs must be rerun. Queue
-order is not source order. Before a new version is assigned, the helper
-requires earlier main push CI to finish and earlier successful release-eligible
-pushes to have complete releases. Successful no-op CI does not need a release.
+The entire release workflow is serialized with `cancel-in-progress: false`.
+GitHub may replace a pending run; the main history and immutable release tags,
+not the workflow queue, are the durable work list. Each wake handles one oldest
+pending source. The scheduled scan keeps finding pending sources until the
+backlog is empty. Duplicate CI notifications cannot assign another version to
+an already completed source. A tag alone does not count as completion: package
+hashes and the exact public GitHub Release metadata must also be verified.
+
+Idle scans batch annotated tag objects and GitHub Releases and use the fully
+fetched local checkout for first-parent history. They do not download all
+historical packages on every timer tick. Metadata snapshots are reused only
+within one command; planning and reservation run separately and still verify
+registry inventory and package hashes before advancing. A 100-release idle
+scan uses four GitHub requests, including the final empty release-list page.
+CI discovery inspects pages incrementally and checks jobs only for sources
+inside the activation window, stopping at the newest applicable run.
+
+Missing or running CI leaves the oldest source pending. Failed or cancelled
+CI blocks the queue and publishes nothing for that source. Rerun all jobs for
+that source's original push CI; later successful sources do not jump ahead.
+A genuine failure in an immutable main source requires an owner recovery
+decision; a newer fix does not make the older source tested. Partial uploads,
+hash conflicts, missing artifacts, and uncertain npm attempts also stop the
+queue. Reconcile them using the original receipt and artifacts before retrying.
+An existing reserved source reuses the CI run IDs and attempt numbers in its
+original receipt. Older receipts keep their original CI job format; new
+releases require the source-specific checks. Missing packages for that pending
+receipt do not prevent selecting it for recovery, but incomplete earlier
+releases and uncertain npm attempts still block progress.
+Manual dispatch can recover an existing reserved source; a new release must
+use the oldest pending source while the automatic boundary is configured.
+
+The older release-eligibility rules apply only before automatic activation:
 A release-eligible CI run strictly before commit `624f2378f439a6bd431203801fde538227aa28fa`
 is bootstrap history. That commit includes the Node 22 support change; it is
 the earliest source for a new synchronized release. A new release cannot use
@@ -269,9 +357,7 @@ verification; recovery of an existing older receipt still uses its original
 source and artifacts.
 
 After recovery and verification of all three packages and the release record,
-process later eligible sources in order. For normal releases, an authorized
-operator can dispatch the workflow with the tested source SHA or enable
-`SYNC_AUTOMATIC_PUBLISH_ENABLED` for successful SDK CI runs.
+follow the activation procedure above. Do not enable the old workflow first.
 A newer source cannot release behind the last tag.
 GitHub permits workflow reruns only within 30 days of the initial run. If that
 bootstrap CI run expires before a successful release, use manual dispatch only
@@ -287,11 +373,9 @@ treats earlier successful CI as bootstrap history. Manually dispatch that exact
 source or rerun a successful SDK CI run for it. If a safe later boundary
 cannot be established, reconcile the earlier eligible sources with their
 original verified receipts and artifacts before proceeding.
-If CI finishes out of order, the newer release **fails safely**: rerun it after
-the earlier release finishes. Failed earlier CI does not publish; if that
-old CI later succeeds after a newer version was published, it cannot become
-the newest package. Investigate that out-of-order run rather than rewinding
-main or the version ledger.
+If CI finishes out of order after activation, the scanner still selects the
+oldest pending source. Later CI events and the schedule wake the same scan;
+they never choose a newer source merely because its checks finished first.
 
 | Failure or rerun | Required behavior |
 |---|---|
