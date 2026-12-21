@@ -124,7 +124,7 @@ jobs:
         with:
           node-version: "26"
           package-manager-cache: false
-      - uses: actions/setup-dotnet@d4c94342e560b34958eacfc5d055d21461ed1c5d # v5.0.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '10.0.x'
       - name: Version and validate all tested SDKs
@@ -386,7 +386,7 @@ jobs:
           path: dist
           run-id: ${{ needs.plan.outputs.artifact_run }}
           github-token: ${{ github.token }}
-      - uses: actions/setup-dotnet@d4c94342e560b34958eacfc5d055d21461ed1c5d # v5.0.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         if: needs.plan.outputs.recovery != 'true' && needs.verify-dotnet.outputs.published == 'false'
         with:
           dotnet-version: '10.0.x'
