@@ -74,6 +74,9 @@ def synced_receipt(
 
 class SynchronizedReleaseTests(unittest.TestCase):
     def setUp(self) -> None:
+        release.records.cache_clear()
+        release.release_inventory.cache_clear()
+        release.automatic_commits.cache_clear()
         for name, result in (("versions", set()), ("remote", True)):
             mock = patch.object(release.nuget_release, name, return_value=result)
             mock.start()
@@ -81,26 +84,32 @@ class SynchronizedReleaseTests(unittest.TestCase):
 
     def test_automatic_history_uses_first_parent_order_and_requires_explicit_boundary(self) -> None:
         boundary = "c" * 40
-        commits = {
-            "main": {"sha": OTHER, "parents": [{"sha": SOURCE}, {"sha": "d" * 40}]},
-            SOURCE: {"sha": SOURCE, "parents": [{"sha": boundary}]},
-            boundary: {"sha": boundary, "parents": []},
-        }
         with (
-            patch.dict(os.environ, {"SYNC_AUTOMATIC_START_SHA": boundary}),
-            patch.object(
-                release, "github", side_effect=lambda path: commits[path.rsplit("/", 1)[1]]
+            patch.dict(
+                os.environ,
+                {
+                    "SYNC_AUTOMATIC_START_SHA": boundary,
+                    "GITHUB_REPOSITORY": "owner/repo",
+                    "GITHUB_SHA": OTHER,
+                },
             ),
+            patch.object(
+                release.ci_sources,
+                "git_output",
+                side_effect=[OTHER + "\n", f"{OTHER}\n{SOURCE}\n{boundary}\n"],
+            ),
+            patch.object(release, "github") as github,
         ):
             self.assertEqual(release.automatic_commits("owner/repo"), [SOURCE, OTHER])
-            with (
-                patch.dict(os.environ, {"SYNC_AUTOMATIC_START_SHA": "d" * 40}),
-                self.assertRaisesRegex(release.ReleaseError, "first-parent"),
-            ):
-                release.automatic_commits("owner/repo")
+            self.assertEqual(release.automatic_commits("owner/repo"), [SOURCE, OTHER])
+            github.assert_not_called()
+        release.automatic_commits.cache_clear()
         for value in ("", "main", "abc", "--all"):
             with (
-                patch.dict(os.environ, {"SYNC_AUTOMATIC_START_SHA": value}),
+                patch.dict(
+                    os.environ,
+                    {"SYNC_AUTOMATIC_START_SHA": value, "GITHUB_REPOSITORY": "owner/repo"},
+                ),
                 patch.object(release, "github") as github,
                 self.assertRaises(release.ReleaseError),
             ):
@@ -140,20 +149,192 @@ class SynchronizedReleaseTests(unittest.TestCase):
 
     def test_completion_requires_a_public_release_for_the_exact_tag(self) -> None:
         receipt = synced_receipt()
-        published = {
-            "tag_name": "synchronized-v0.1.1",
-            "draft": False,
-            "prerelease": False,
+        published = release.github_release_metadata(receipt) | {
             "published_at": "2026-12-21T16:51:47Z",
         }
-        with patch.object(release.python_release, "https_json", return_value=None) as request:
+        tag = published["tag_name"]
+        with patch.object(release, "release_inventory", return_value={}) as request:
             self.assertFalse(release.completed_release("owner/repo", receipt))
-            request.return_value = json.dumps(published)
+            request.return_value = {tag: published}
             self.assertTrue(release.completed_release("owner/repo", receipt))
-            for changes in ({"draft": True}, {"published_at": None}, {"tag_name": "other"}):
-                request.return_value = json.dumps(published | changes)
+            for changes in (
+                {"draft": True},
+                {"published_at": None},
+                {"tag_name": "other"},
+                {"name": "conflict"},
+                {"body": "conflict"},
+                {"target_commitish": OTHER},
+            ):
+                request.return_value = {tag: published | changes}
                 with self.assertRaises(release.ReleaseError):
                     release.completed_release("owner/repo", receipt)
+
+    def test_idle_100_release_scan_batches_metadata_without_registry_downloads(self) -> None:
+        history = [synced_receipt(f"0.2.{index}", f"{index:040x}") for index in range(100)]
+        refs = [
+            {
+                "ref": f"refs/tags/synchronized-v{item['version']}",
+                "object": {"type": "tag", "sha": f"{index + 100:040x}"},
+            }
+            for index, item in enumerate(history)
+        ]
+        tags = {
+            "data": {
+                "repository": {
+                    f"t{index}": {
+                        "message": json.dumps(item),
+                        "target": {"__typename": "Commit", "oid": item["source"]},
+                    }
+                    for index, item in enumerate(history)
+                }
+            }
+        }
+        releases = [
+            release.github_release_metadata(item) | {"published_at": "2026-12-21T18:00:00Z"}
+            for item in history
+        ]
+        with (
+            patch.object(
+                release.python_release,
+                "https_json",
+                side_effect=[json.dumps(refs), json.dumps(tags), json.dumps(releases), "[]"],
+            ) as api,
+            patch.object(
+                release, "automatic_commits", return_value=[item["source"] for item in history]
+            ),
+            patch.object(release, "verify_history") as verify,
+            patch.object(release.python_release, "remote_files") as registry,
+        ):
+            self.assertIsNone(release.automatic_source("owner/repo"))
+            self.assertIsNone(release.automatic_source("owner/repo"))
+            self.assertEqual(api.call_count, 4)
+            verify.assert_not_called()
+            registry.assert_not_called()
+
+    def test_incremental_containing_ci_finds_newest_run_before_loading_archive(self) -> None:
+        run = {
+            "id": 100,
+            "run_number": 1001,
+            "run_attempt": 2,
+            "head_sha": OTHER,
+            "event": "push",
+            "head_branch": "main",
+            "head_repository": {"full_name": "owner/repo"},
+            "path": release.WORKFLOWS["python"][0],
+            "status": "completed",
+        }
+        source_job = {"name": f"Python source {SOURCE}"}
+        with (
+            patch.object(release, "automatic_commits", return_value=[SOURCE, OTHER]),
+            patch.object(release, "github", return_value={"workflow_runs": [run] * 100}) as api,
+            patch.object(release.python_release, "pages", return_value=[source_job]) as jobs,
+        ):
+            self.assertEqual(release.containing_ci_run("owner/repo", "python", SOURCE), run)
+            api.assert_called_once()
+            jobs.assert_called_once()
+        with (
+            patch.object(release, "automatic_commits", return_value=[SOURCE, OTHER]),
+            patch.object(
+                release, "github", return_value={"workflow_runs": [run | {"head_sha": "c" * 40}]}
+            ),
+            patch.object(release.python_release, "pages") as jobs,
+        ):
+            self.assertIsNone(release.containing_ci_run("owner/repo", "python", SOURCE))
+            jobs.assert_not_called()
+
+    def test_reserved_rerun_reuses_original_attempts_and_artifacts_after_activation(self) -> None:
+        for legacy, automatic in ((True, False), (False, False), (False, True)):
+            receipt = synced_receipt("0.1.8", legacy=legacy)
+            packages = release.receipt_packages(receipt)
+            runs = {
+                f"repos/owner/repo/actions/runs/{item['id']}/attempts/{item['attempt']}": {
+                    "id": item["id"],
+                    "run_attempt": item["attempt"],
+                    "head_sha": SOURCE,
+                    "event": "push",
+                    "head_branch": "main",
+                    "head_repository": {"full_name": "owner/repo"},
+                    "path": release.WORKFLOWS[package][0],
+                    "status": "completed",
+                    "conclusion": "success",
+                }
+                for package, item in receipt["ci_runs"].items()
+            }
+            jobs = {
+                item["id"]: [
+                    {
+                        "name": release.WORKFLOWS[package][1],
+                        "run_id": item["id"],
+                        "run_attempt": item["attempt"],
+                        "head_sha": SOURCE,
+                        "status": "completed",
+                        "conclusion": "success",
+                        "steps": [
+                            {
+                                "name": release.WORKFLOWS[package][2],
+                                "status": "completed",
+                                "conclusion": "success",
+                            },
+                            {
+                                "name": release.WORKFLOWS[package][1].removesuffix(" checks")
+                                + " matrix checks executed",
+                                "status": "completed",
+                                "conclusion": "success",
+                            },
+                        ],
+                    }
+                ]
+                for package, item in receipt["ci_runs"].items()
+            }
+
+            def github(path: str, inventory: dict[str, Any] = runs) -> dict[str, Any]:
+                return {"status": "ahead"} if "/compare/" in path else inventory[path]
+
+            def pages(
+                path: str, _key: str, inventory: dict[int, list[dict[str, Any]]] = jobs
+            ) -> list[dict[str, Any]]:
+                return inventory[int(path.split("/runs/")[1].split("/")[0])]
+
+            with (
+                self.subTest(legacy=legacy, automatic=automatic),
+                patch.dict(os.environ, {"SYNC_AUTOMATIC_START_SHA": OTHER}),
+                patch.object(release, "records", return_value=[receipt]),
+                patch.object(release, "automatic_commits", return_value=[SOURCE]),
+                patch.object(release, "release_inventory", return_value={}),
+                patch.object(release, "github", side_effect=github),
+                patch.object(release.python_release, "pages", side_effect=pages),
+                patch.object(release.python_release, "records", return_value=[]),
+                patch.object(release.typescript_release, "records", return_value=[]),
+                patch.object(release.python_release, "remote_files", return_value=False) as remote,
+                patch.object(release, "synchronized_typescript_remote", return_value=False),
+                patch.object(release.nuget_release, "remote", return_value=False),
+                patch.object(release, "registry_inventory"),
+                patch.object(release, "latest_ci_run") as latest,
+                patch.object(release, "output") as output,
+                patch.object(
+                    release,
+                    "check_npm_attempts",
+                    side_effect=release.ReleaseError("An npm upload may already have occurred."),
+                ),
+            ):
+                release.plan_command("owner/repo", {"head_sha": SOURCE, "automatic": automatic})
+                self.assertEqual(output.call_args.args[0]["artifact_run"], receipt["artifact_run"])
+                self.assertEqual(output.call_args.args[0]["artifact"], receipt["artifact"])
+                self.assertEqual(output.call_args.args[0]["existing"], "true")
+                latest.assert_not_called()
+                remote.assert_called_with(release.package_record(receipt, "python"))
+                with self.assertRaisesRegex(release.ReleaseError, "may already have occurred"):
+                    release.verify_command("owner/repo", receipt, "prepublish-typescript")
+                for package in packages:
+                    key = (
+                        f"repos/owner/repo/actions/runs/"
+                        f"{receipt['ci_runs'][package]['id']}/attempts/1"
+                    )
+                    original = runs[key]["run_attempt"]
+                    runs[key]["run_attempt"] = 2
+                    with self.assertRaisesRegex(release.ReleaseError, "no longer matches"):
+                        release.recorded_ci_runs("owner/repo", receipt, packages)
+                    runs[key]["run_attempt"] = original
 
     def test_automatic_queue_drains_in_order_despite_duplicate_or_reordered_events(self) -> None:
         history: list[dict[str, Any]] = []
@@ -180,9 +361,7 @@ class SynchronizedReleaseTests(unittest.TestCase):
             history.append(synced_receipt("0.1.9", OTHER))
             complete.add(OTHER)
             self.assertIsNone(release.automatic_source("owner/repo"))
-            verify.side_effect = release.ReleaseError("An earlier release is incomplete.")
-            with self.assertRaisesRegex(release.ReleaseError, "incomplete"):
-                release.automatic_source("owner/repo")
+            verify.assert_not_called()
 
     def test_automatic_queue_rejects_missing_earlier_commit_and_unfinished_baseline(self) -> None:
         receipt = synced_receipt("0.1.8", OTHER)
@@ -230,10 +409,10 @@ class SynchronizedReleaseTests(unittest.TestCase):
         with (
             patch.object(release, "automatic_source", return_value=SOURCE),
             patch.object(release, "latest_ci_run", return_value=None),
-            patch.object(release, "records") as records,
+            patch.object(release, "records", return_value=[]) as records,
         ):
             self.assertIsNone(release.plan("owner/repo", {"head_sha": SOURCE, "automatic": True}))
-            records.assert_not_called()
+            records.assert_called_once_with("owner/repo")
             with self.assertRaisesRegex(release.ReleaseError, "no longer next"):
                 release.plan("owner/repo", {"head_sha": OTHER, "automatic": True})
         with (
@@ -298,7 +477,9 @@ class SynchronizedReleaseTests(unittest.TestCase):
             ],
         }
         with (
-            patch.object(release, "list_ci_runs", side_effect=[[], [run]]),
+            patch.object(release, "list_ci_runs", return_value=[]),
+            patch.object(release, "ci_run_pages", return_value=iter([[run]])),
+            patch.object(release, "automatic_commits", return_value=[SOURCE, OTHER]),
             patch.object(release.python_release, "pages", return_value=[aggregate, source_check]),
         ):
             selected = release.latest_ci_run("owner/repo", "python", SOURCE, {}, all_commits=True)
@@ -351,7 +532,7 @@ class SynchronizedReleaseTests(unittest.TestCase):
         ):
             trigger = {"head_sha": SOURCE}
             self.assertIs(release.plan("owner/repo", trigger), receipt)
-        ci.assert_called_once_with("owner/repo", trigger, release.LEGACY_PACKAGES)
+        ci.assert_called_once_with("owner/repo", trigger, release.LEGACY_PACKAGES, receipt)
         versions.assert_not_called()
         inventory.assert_called_once_with([], [], [receipt], include_dotnet=False)
 
@@ -911,6 +1092,11 @@ class SynchronizedReleaseTests(unittest.TestCase):
                 "steps.recheck.outputs.published == 'false'",
                 npm.split(f"- name: {step}", 1)[1].split("\n      - ", 1)[0],
             )
+        recording = npm.split("- name: Record npm upload attempt", 1)[1].split("\n      - ", 1)[0]
+        self.assertIn(
+            "run: python3 .github/scripts/synchronized_release.py mark-npm-attempt dist", recording
+        )
+        self.assertNotIn("uses: actions/create-github-app-token@", recording)
         self.assertIn(
             "if: needs.plan.outputs.recovery != 'true' && "
             "needs.verify-dotnet.outputs.published == 'false'",
@@ -1450,9 +1636,18 @@ class SynchronizedReleaseTests(unittest.TestCase):
         refs = [
             {"ref": "refs/tags/synchronized-v0.1.1", "object": {"type": "tag", "sha": "c" * 40}}
         ]
-        tag = {"message": json.dumps(receipt), "object": {"type": "commit", "sha": SOURCE}}
+        tags = {
+            "data": {
+                "repository": {
+                    "t0": {
+                        "message": json.dumps(receipt),
+                        "target": {"__typename": "Commit", "oid": SOURCE},
+                    }
+                }
+            }
+        }
         with patch.object(
-            release.python_release, "https_json", side_effect=[json.dumps(refs), json.dumps(tag)]
+            release.python_release, "https_json", side_effect=[json.dumps(refs), json.dumps(tags)]
         ):
             self.assertEqual(release.records("owner/repo"), [receipt])
 

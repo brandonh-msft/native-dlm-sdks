@@ -10,6 +10,30 @@ import subprocess
 from pathlib import Path
 
 
+def git_output(*arguments: str) -> str:
+    git = shutil.which("git")
+    if git is None:
+        raise RuntimeError("Git is required to enumerate push sources.")
+    return subprocess.run(  # noqa: S603 - callers supply fixed commands and validated SHAs.
+        [git, *arguments], check=True, capture_output=True, text=True
+    ).stdout
+
+
+def main_history(boundary: str) -> list[str]:
+    if not re.fullmatch(r"[a-f0-9]{40}", boundary):
+        raise ValueError("Main history requires a full boundary SHA.")
+    commits = git_output("rev-list", "--first-parent", "--max-count=1001", "HEAD").splitlines()
+    if (
+        boundary not in commits
+        or len(set(commits)) != len(commits)
+        or any(not re.fullmatch(r"[a-f0-9]{40}", commit) for commit in commits)
+    ):
+        raise ValueError(
+            "Boundary must be within 1000 commits on checked-out first-parent history."
+        )
+    return list(reversed(commits[: commits.index(boundary)]))
+
+
 def sources(event_name: str, event: dict[str, object], default: str) -> list[str]:
     if event_name != "push":
         return [default]
@@ -19,16 +43,7 @@ def sources(event_name: str, event: dict[str, object], default: str) -> list[str
     ):
         raise ValueError("Push sources require full commit SHAs.")
     revision = str(after) if before == "0" * 40 else f"{before}..{after}"
-    git = shutil.which("git")
-    if git is None:
-        raise RuntimeError("Git is required to enumerate push sources.")
-    result = subprocess.run(  # noqa: S603 - fixed Git command with validated hexadecimal SHAs.
-        [git, "rev-list", "--first-parent", "--reverse", revision],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    commits = result.stdout.splitlines()
+    commits = git_output("rev-list", "--first-parent", "--reverse", revision).splitlines()
     if (
         not commits
         or len(commits) > 80

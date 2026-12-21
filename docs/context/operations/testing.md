@@ -106,11 +106,13 @@ immutable release receipts hold pending work, and a schedule catches up on
 replaced workflow events. Live execution of the new release workflow and new
 package uploads are not claimed.
 
-The release helpers pass 224 tests and 323 subtests, Ruff lint and formatting,
+The release helpers pass 229 tests and 326 subtests, Ruff lint and formatting,
 and strict Pyright. Focused cases cover documentation-only releases,
 multi-commit push source lists, exact-source CI attempts, duplicate and reordered
 notifications, failed or pending CI, unfinished releases, missing history,
-and scheduled source selection.
+and scheduled source selection. Review regressions also cover exact GitHub
+Release metadata, original-attempt recovery after activation, source-specific
+Python history, and a 100-release idle scan limited to four GitHub requests.
 
 The action/dependency refresh passes 128 tests and 23 subtests on this host's
 Python 3.13.18, 3.14.10 and 3.15.2. Source/helper lint, formatting, strict typing,

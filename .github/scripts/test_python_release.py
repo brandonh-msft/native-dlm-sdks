@@ -85,6 +85,22 @@ def check_job(marker: str | None = "success") -> dict[str, Any]:
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_historical_reader_validates_source_check_and_keeps_stable_gate(self) -> None:
+        stable = check_job()
+        stable["steps"] = []
+        source: dict[str, Any] = check_job() | {"name": f"Python source {SHA}"}
+        with patch.object(release, "pages", return_value=[stable, source]):
+            assert release.ci_requires_release(REPO, run()) is True
+            source["steps"][0]["conclusion"] = "skipped"
+            assert release.ci_requires_release(REPO, run()) is False
+            source["run_attempt"] = 2
+            with pytest.raises(release.ReleaseError, match="Source-specific"):
+                release.ci_requires_release(REPO, run())
+            source["run_attempt"] = 1
+            stable["conclusion"] = "failure"
+            with pytest.raises(release.ReleaseError, match="Required Python check"):
+                release.ci_requires_release(REPO, run())
+
     def test_metadata_http_failures_report_only_operation_and_status(self) -> None:
         cases = [
             ("git/tags", {"message": "private-payload"}, "GitHub annotated-tag creation"),

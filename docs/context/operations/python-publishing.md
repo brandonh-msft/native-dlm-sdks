@@ -90,7 +90,9 @@ required checks. The user has authorized activation after integration and
 release-history verification, not publishing from an unmerged worktree.
 
 1. Verify the 0.1.7 tag receipt, all three registry packages and their hashes,
-   and the public `synchronized-v0.1.7` GitHub Release. Resolve any partial or
+   and the public `synchronized-v0.1.7` GitHub Release. Its title, source and
+   body must match the receipt-derived metadata used by the finalization
+   helper, not just its tag. Resolve any partial or
    uncertain upload first. No older release run may be active or queued.
 2. Verify the integrated commit's Python, TypeScript and .NET push CI runs.
    Each must contain a successful source-specific aggregate for that SHA.
@@ -109,6 +111,13 @@ release-history verification, not publishing from an unmerged worktree.
 5. Monitor the next release run, or wait for the catch-up schedule. Verify
    its selected source, all three package versions and hashes, and the final
    GitHub Release. Enabled settings alone do not prove that publishing completed.
+
+Read-only review on December 21, 2026 confirmed that the recovered 0.1.7
+packages match their receipt, but its manually created GitHub Release has
+different title, source and body metadata. Automatic activation must remain
+off until an authorized operator reconciles that public record with
+`github_release_metadata()` in the release helper. This change does not edit
+that record, move its tag, rebuild its artifacts or republish its packages.
 
 The boundary must remain on main's first-parent history. The scanner fails
 after 1000 commits rather than truncating the inventory. Before reaching that
@@ -311,7 +320,16 @@ not the workflow queue, are the durable work list. Each wake handles one oldest
 pending source. The scheduled scan keeps finding pending sources until the
 backlog is empty. Duplicate CI notifications cannot assign another version to
 an already completed source. A tag alone does not count as completion: package
-hashes and the public GitHub Release must also be verified.
+hashes and the exact public GitHub Release metadata must also be verified.
+
+Idle scans batch annotated tag objects and GitHub Releases and use the fully
+fetched local checkout for first-parent history. They do not download all
+historical packages on every timer tick. Metadata snapshots are reused only
+within one command; planning and reservation run separately and still verify
+registry inventory and package hashes before advancing. A 100-release idle
+scan uses four GitHub requests, including the final empty release-list page.
+CI discovery inspects pages incrementally and checks jobs only for sources
+inside the activation window, stopping at the newest applicable run.
 
 Missing or running CI leaves the oldest source pending. Failed or cancelled
 CI blocks the queue and publishes nothing for that source. Rerun all jobs for
@@ -320,6 +338,11 @@ A genuine failure in an immutable main source requires an owner recovery
 decision; a newer fix does not make the older source tested. Partial uploads,
 hash conflicts, missing artifacts, and uncertain npm attempts also stop the
 queue. Reconcile them using the original receipt and artifacts before retrying.
+An existing reserved source reuses the CI run IDs and attempt numbers in its
+original receipt. Older receipts keep their original CI job format; new
+releases require the source-specific checks. Missing packages for that pending
+receipt do not prevent selecting it for recovery, but incomplete earlier
+releases and uncertain npm attempts still block progress.
 Manual dispatch can recover an existing reserved source; a new release must
 use the oldest pending source while the automatic boundary is configured.
 
